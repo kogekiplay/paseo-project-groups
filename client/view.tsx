@@ -718,6 +718,7 @@ function GroupsList(view: PluginSidebarViewProps) {
     revealAgent,
     onScroll: onRailScroll,
     onViewportHeight,
+    onContentLayout,
     rails,
     laneCount,
     gutterExtra,
@@ -1065,10 +1066,22 @@ function GroupsList(view: PluginSidebarViewProps) {
                 drag.controller.onScroll(y);
                 onRailScroll(y);
               }}
-              onContentSizeChange={(_width, height) => { drag.controller.onContentHeight(height); refresh(); }}
+              onContentSizeChange={(width, height) => {
+                drag.controller.onContentHeight(height);
+                if (width > 0 && height > 0) refresh();
+              }}
               contentContainerStyle={{ paddingBottom: 24 }}
             >
-              <View ref={contentRef} collapsable={false} onLayout={refresh} style={gutterExtra ? { paddingLeft: gutterExtra } : undefined}>
+              <View
+                ref={contentRef}
+                collapsable={false}
+                onLayout={(event) => {
+                  const rect = event?.nativeEvent?.layout;
+                  if (rect) onContentLayout(rect.width, rect.height);
+                  else refresh();
+                }}
+                style={gutterExtra ? { paddingLeft: gutterExtra } : undefined}
+              >
                 {byRelation ? <RelationshipsList sidebar={sidebar} /> : <>
                   {pinned.length ? (
                     <View>

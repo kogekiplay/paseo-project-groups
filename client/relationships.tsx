@@ -94,7 +94,15 @@ function RelationAnchor({
   const register = sidebar.register;
   const ref = useCallback((node: View | null) => register(agent.key, node), [agent.key, register]);
   return (
-    <View ref={ref} collapsable={false} onLayout={sidebar.refresh}>
+    <View
+      ref={ref}
+      collapsable={false}
+      onLayout={(event) => {
+        const rect = event?.nativeEvent?.layout;
+        if (rect && (rect.width <= 0 || rect.height <= 0)) return;
+        sidebar.refresh();
+      }}
+    >
       {children}
     </View>
   );
