@@ -176,7 +176,6 @@ test("By project shows branch names when workspaceTitle is branch", (t) => {
 
 test(
   "By relation shows branch names when workspaceTitle is branch",
-  { todo: "By relation prefers agent title over workspace branch title" },
   (t) => {
     const { renderer } = mountFixture(t, { workspaceTitle: "branch" }, { byRelation: true });
     assert.deepEqual([...workspaceRowTitles(renderer)].sort(), [
