@@ -403,6 +403,60 @@ test("By relation view displays clickable tree rows with full project names, no 
   assert.equal(harness.scrollCalls.length, 0, "clicking a tree row must not call scrollTo");
 });
 
+test("By relation view shows workspace branch under row only when Branch display setting is on", async (t) => {
+  const data = sampleCrossProjectData();
+
+  const onHarness = makeHarness({
+    projects: data.projects,
+    workspaces: data.workspaces,
+    agents: data.agents,
+    groups: data.groups,
+    appearance: { showBranch: true },
+  });
+  const onRenderer = onHarness.mount();
+  t.after(() => onRenderer && onHarness.unmount());
+  const onToggle = onRenderer.root.findByProps({ accessibilityLabel: "按关系", accessibilityRole: "button" });
+  act(() => onToggle.props.onPress());
+  const repRowOn = onRenderer.root.findByProps({ accessibilityLabel: "打开MOM报表", accessibilityRole: "button" });
+  assert.ok(textOf(repRowOn).includes("feat/reports"), "branch should show under its row when showBranch is on");
+
+  const offHarness = makeHarness({
+    projects: data.projects,
+    workspaces: data.workspaces,
+    agents: data.agents,
+    groups: data.groups,
+    appearance: { showBranch: false },
+  });
+  const offRenderer = offHarness.mount();
+  t.after(() => offRenderer && offHarness.unmount());
+  const offToggle = offRenderer.root.findByProps({ accessibilityLabel: "按关系", accessibilityRole: "button" });
+  act(() => offToggle.props.onPress());
+  const repRowOff = offRenderer.root.findByProps({ accessibilityLabel: "打开MOM报表", accessibilityRole: "button" });
+  assert.ok(!textOf(repRowOff).includes("feat/reports"), "branch should be absent when showBranch is off");
+});
+
+test("By relation shows the branch and the labels on one meta line, like By project", (t) => {
+  const data = sampleCrossProjectData();
+  data.workspaces[1].labels = ["urgent"];
+  const harness = makeHarness({
+    projects: data.projects,
+    workspaces: data.workspaces,
+    agents: data.agents,
+    groups: data.groups,
+    appearance: { showBranch: true, showLabels: true },
+  });
+  const renderer = harness.mount();
+  t.after(() => harness.unmount());
+  const { MetaLine } = harness.load("client/rows.tsx");
+  act(() => renderer.root.findByProps({ accessibilityLabel: "按关系", accessibilityRole: "button" }).props.onPress());
+
+  const row = renderer.root.findByProps({ accessibilityLabel: "打开MOM报表", accessibilityRole: "button" });
+  const lines = row.findAllByType(MetaLine);
+  assert.equal(lines.length, 1, "one meta line, not one for the branch and one for the labels");
+  assert.equal(lines[0].props.branch, "feat/reports");
+  assert.deepEqual([...lines[0].props.labels], ["urgent"]);
+});
+
 test("By relation view shows workspace labels only when Labels display setting is on", async (t) => {
   const withLabels = sampleCrossProjectData();
   withLabels.workspaces[1].labels = ["urgent"];

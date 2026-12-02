@@ -248,7 +248,6 @@ test("By relation hides branch subtitles when showBranch is false", (t) => {
 
 test(
   "By relation shows branch subtitles when showBranch is true",
-  { todo: "By relation does not render workspace branch subtitles" },
   (t) => {
     const shown = mountFixture(t, { workspaceTitle: "title", showBranch: true }, { byRelation: true });
     const shownText = textOf(shown.renderer.toJSON());
