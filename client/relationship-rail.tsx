@@ -31,7 +31,7 @@ interface MeasurableNode {
     onFail?: () => void,
   ) => void;
   measureInWindow?: (callback: (x: number, y: number, width: number, height: number) => void) => void;
-  getBoundingClientRect?: () => { top: number; height: number };
+  getBoundingClientRect?: () => { top: number; height: number; width?: number };
   querySelector?: (selector: string) => { focus?: (options?: { preventScroll?: boolean }) => void } | null;
   focus?: (options?: { preventScroll?: boolean }) => void;
 }
@@ -140,11 +140,15 @@ function cancelFrame(handle: FrameHandle) {
   }
 }
 
-function measureInWindowOf(node: MeasurableNode): Promise<{ y: number; height: number } | null> {
+export function isRectHidden(rect: { width?: number; height: number } | null | undefined): boolean {
+  return !rect || rect.height <= 0 || (typeof rect.width === "number" && rect.width <= 0);
+}
+
+function measureInWindowOf(node: MeasurableNode): Promise<{ y: number; width: number; height: number } | null> {
   if (typeof node.measureInWindow !== "function") return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
-      node.measureInWindow!((_x, y, _width, height) => resolve({ y, height }));
+      node.measureInWindow!((_x, y, width, height) => resolve({ y, width, height }));
     } catch {
       resolve(null);
     }
@@ -153,21 +157,27 @@ function measureInWindowOf(node: MeasurableNode): Promise<{ y: number; height: n
 
 function supportsSyncRect(
   node: MeasurableNode | null | undefined,
-): node is MeasurableNode & { getBoundingClientRect: () => { top: number; height: number } } {
+): node is MeasurableNode & { getBoundingClientRect: () => { top: number; height: number; width?: number } } {
   return typeof node?.getBoundingClientRect === "function";
+}
+
+function readSyncRect(
+  node: MeasurableNode & { getBoundingClientRect: () => { top: number; height: number; width?: number } },
+): { top: number; height: number; width?: number } | null {
+  try {
+    return node.getBoundingClientRect() ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function measureRelativeSync(node: MeasurableNode, container: MeasurableNode): Anchor | null {
   if (!supportsSyncRect(node) || !supportsSyncRect(container)) return null;
-  try {
-    const childRect = node.getBoundingClientRect();
-    const hostRect = container.getBoundingClientRect();
-    if (!childRect || !hostRect || childRect.height <= 0) return null;
-    const top = childRect.top - hostRect.top;
-    return { center: top + childRect.height / 2, top, bottom: top + childRect.height };
-  } catch {
-    return null;
-  }
+  const childRect = readSyncRect(node);
+  const hostRect = readSyncRect(container);
+  if (isRectHidden(childRect) || isRectHidden(hostRect) || !childRect || !hostRect) return null;
+  const top = childRect.top - hostRect.top;
+  return { center: top + childRect.height / 2, top, bottom: top + childRect.height };
 }
 
 /**
@@ -195,7 +205,7 @@ async function measureRelative(node: MeasurableNode, container: MeasurableNode):
 
   if (typeof node.measureInWindow === "function" && typeof container.measureInWindow === "function") {
     const [childRect, hostRect] = await Promise.all([measureInWindowOf(node), measureInWindowOf(container)]);
-    if (childRect && hostRect && childRect.height > 0) {
+    if (childRect && hostRect && !isRectHidden(childRect) && !isRectHidden(hostRect)) {
       const top = childRect.y - hostRect.y;
       return { center: top + childRect.height / 2, top, bottom: top + childRect.height };
     }
@@ -378,6 +388,7 @@ export function useRelationshipRail(
   const mounted = useRef(true);
   const scrollYRef = useRef(0);
   const viewportHeightRef = useRef(0);
+  const contentHiddenRef = useRef(false);
   const familiesRef = useRef<readonly RelationshipFamily[]>(families);
   familiesRef.current = families;
   const cacheKeyRef = useRef(cacheKey);
@@ -449,6 +460,20 @@ export function useRelationshipRail(
       return !focusTarget.current;
     }
 
+    const hostRect = readSyncRect(container);
+    if (isRectHidden(hostRect)) {
+      contentHiddenRef.current = true;
+      if (!focusTarget.current) {
+        if (frame.current !== null) {
+          cancelFrame(frame.current);
+          frame.current = null;
+        }
+        request.current++;
+      }
+      return true;
+    }
+    contentHiddenRef.current = false;
+
     const keys = new Set<string>();
     for (const family of activeFamilies) {
       keys.add(family.parent.key);
@@ -509,6 +534,17 @@ export function useRelationshipRail(
         commitLayout(EMPTY_LAYOUT, activeCacheKey, false);
         return;
       }
+      const container = content.current as MeasurableNode | null;
+      if (!container) return;
+      if (supportsSyncRect(container)) {
+        if (isRectHidden(readSyncRect(container))) {
+          contentHiddenRef.current = true;
+          return;
+        }
+        contentHiddenRef.current = false;
+      } else if (contentHiddenRef.current) {
+        return;
+      }
       // Measure every referenced row anchor once per batched frame.
       const keys = new Set<string>();
       for (const family of activeFamilies) {
@@ -516,17 +552,28 @@ export function useRelationshipRail(
         for (const child of family.children) keys.add(child.key);
       }
       const keyList = [...keys];
-      void Promise.all(keyList.map((key) => measure(key))).then((anchors) => {
-        if (!mounted.current || request.current !== revision) return;
-        const byKey = new Map<string, Anchor>();
-        keyList.forEach((key, index) => {
-          const anchor = anchors[index];
-          if (anchor) byKey.set(key, anchor);
-        });
-        commitLayout(buildRailLayout(activeFamilies, byKey), activeCacheKey, true);
-      });
+      const hostWindowPromise =
+        typeof container.measureInWindow === "function" ? measureInWindowOf(container) : Promise.resolve(null);
+      void Promise.all([hostWindowPromise, ...keyList.map((key) => measure(key))]).then(
+        ([hostWindowRect, ...anchors]) => {
+          if (!mounted.current || request.current !== revision || contentHiddenRef.current) return;
+          const currentContainer = content.current as MeasurableNode | null;
+          if (!currentContainer) return;
+          if (supportsSyncRect(currentContainer) && isRectHidden(readSyncRect(currentContainer))) {
+            contentHiddenRef.current = true;
+            return;
+          }
+          if (hostWindowRect && isRectHidden(hostWindowRect)) return;
+          const byKey = new Map<string, Anchor>();
+          keyList.forEach((key, index) => {
+            const anchor = anchors[index];
+            if (anchor) byKey.set(key, anchor);
+          });
+          commitLayout(buildRailLayout(activeFamilies, byKey), activeCacheKey, true);
+        },
+      );
     });
-  }, [commitLayout, measure, scroll]);
+  }, [commitLayout, content, measure, scroll]);
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -569,6 +616,22 @@ export function useRelationshipRail(
     viewportHeightRef.current = height;
   }, []);
 
+  const onContentLayout = useCallback((width: number, height: number) => {
+    if (width <= 0 || height <= 0) {
+      contentHiddenRef.current = true;
+      if (!focusTarget.current) {
+        if (frame.current !== null) {
+          cancelFrame(frame.current);
+          frame.current = null;
+        }
+        request.current++;
+      }
+      return;
+    }
+    contentHiddenRef.current = false;
+    if (!measureSyncNow()) refresh();
+  }, [measureSyncNow, refresh]);
+
   const gutterExtra = effectiveLaneCount > 0 ? effectiveLaneCount * LANE_STEP : 0;
 
   return {
@@ -577,6 +640,7 @@ export function useRelationshipRail(
     revealAgent,
     onScroll,
     onViewportHeight,
+    onContentLayout,
     rails: families.length ? state.layout.rails : EMPTY_LAYOUT.rails,
     laneCount: effectiveLaneCount,
     gutterExtra,

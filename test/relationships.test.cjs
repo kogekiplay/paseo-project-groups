@@ -1691,3 +1691,381 @@ test("GroupsView applies accurate first-frame paddingLeft for unfolded, collapse
   });
   assert.equal(contentPaddingLeft(halfPinnedRenderer), 0);
 });
+
+test("web RetainedPanel display:none hide and restore preserves rail, gutterExtra, and cache without 0->8 jitter", async (t) => {
+  const load = createLoader({
+    "react-native": { Platform: { OS: "web" }, View: "View" },
+  });
+  const { useRelationshipRail, clearLaneCountCache, LANE_STEP } = load("client/relationship-rail.tsx");
+  clearLaneCountCache();
+
+  const p1 = ref("agent", "h1", "p1");
+  const c1 = ref("agent", "h1", "c1");
+  const families = [{ parent: p1, children: [c1] }];
+  const scrollRef = { current: { scrollTo() {} } };
+
+  let hidden = false;
+  let yShift = 0;
+  const rectOf = (id) => {
+    if (hidden) return { top: 0, width: 0, height: 0 };
+    if (id === "container") return { top: 100, width: 260, height: 600 };
+    if (id === p1.key) return { top: 120 + yShift, width: 260, height: 28 };
+    if (id === c1.key) return { top: 184 + yShift, width: 260, height: 28 };
+    return { top: 0, width: 0, height: 0 };
+  };
+
+  let hookApi;
+  const capturedGutters = [];
+
+  function Row({ agentKey, register }) {
+    const nodeRef = React.useCallback((node) => register(agentKey, node), [agentKey, register]);
+    return React.createElement("View", { ref: nodeRef, testID: agentKey });
+  }
+
+  function Harness({ layoutKey = "open", hasVisibleFamily = true }) {
+    const contentRef = React.useRef(null);
+    hookApi = useRelationshipRail(families, contentRef, scrollRef, { layoutKey, hasVisibleFamily });
+    capturedGutters.push(hookApi.gutterExtra);
+    return React.createElement(
+      "View",
+      { ref: contentRef, testID: "container" },
+      [p1.key, c1.key].map((key) => React.createElement(Row, { key, agentKey: key, register: hookApi.register })),
+    );
+  }
+
+  const createNodeMock = (element) => {
+    const id = element.props?.testID;
+    if (!id) return {};
+    return { getBoundingClientRect: () => rectOf(id) };
+  };
+
+  let renderer;
+  act(() => {
+    renderer = create(React.createElement(Harness, { layoutKey: "open" }), { createNodeMock });
+  });
+  t.after(() => act(() => renderer.unmount()));
+
+  assert.equal(hookApi.rails.length, 1);
+  assert.equal(hookApi.laneCount, 1);
+  assert.equal(hookApi.gutterExtra, LANE_STEP);
+  assert.equal(hookApi.rails[0].parent, 34);
+  assert.equal(hookApi.rails[0].children[0].y, 98);
+
+  // Simulate Paseo RetainedPanel switching to Settings (`display: none`): 0x0 rects + onContentLayout(0, 0) + refresh.
+  hidden = true;
+  act(() => {
+    hookApi.onContentLayout(0, 0);
+    hookApi.refresh();
+  });
+  // Even a layoutKey update while hidden must NOT clear the retained rail or poison the cache.
+  act(() => {
+    renderer.update(React.createElement(Harness, { layoutKey: "open-while-hidden" }));
+    hookApi.refresh();
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+
+  assert.equal(hookApi.rails.length, 1, "display:none must preserve measured rails");
+  assert.equal(hookApi.laneCount, 1, "display:none must preserve measured laneCount");
+  assert.equal(hookApi.gutterExtra, LANE_STEP, "display:none must never reset gutterExtra to 0");
+
+  // Confirm laneCountCache was NOT poisoned with 0 for the original layoutKey.
+  let probeApi;
+  function CacheProbe() {
+    const emptyRef = React.useRef(null);
+    probeApi = useRelationshipRail(families, emptyRef, scrollRef, { layoutKey: "open" });
+    return null;
+  }
+  let probeRenderer;
+  act(() => {
+    probeRenderer = create(React.createElement(CacheProbe));
+  });
+  t.after(() => act(() => probeRenderer.unmount()));
+  assert.equal(probeApi.gutterExtra, LANE_STEP, "laneCountCache must retain 1 lane (not poisoned to 0)");
+
+  // Return from Settings: restore visible rects with a slight Y shift and fire onContentLayout(260, 600).
+  hidden = false;
+  yShift = 12;
+  act(() => {
+    hookApi.onContentLayout(260, 600);
+  });
+
+  assert.equal(hookApi.rails.length, 1);
+  assert.equal(hookApi.laneCount, 1);
+  assert.equal(hookApi.gutterExtra, LANE_STEP);
+  assert.equal(hookApi.rails[0].parent, 46, "restoring visibility synchronously updates shifted parent Y");
+  assert.equal(hookApi.rails[0].children[0].y, 110, "restoring visibility synchronously updates shifted child Y");
+  assert.ok(
+    capturedGutters.every((value) => value === LANE_STEP),
+    `gutterExtra must stay ${LANE_STEP} across hide/restore without 0->8 jitter (saw ${capturedGutters.join(",")})`,
+  );
+});
+
+test("native iOS RetainedPanel display:none hide and restore preserves rail, gutterExtra, and cache", async (t) => {
+  const load = createLoader({
+    "react-native": { Platform: { OS: "ios" }, View: "View" },
+  });
+  const { useRelationshipRail, clearLaneCountCache, LANE_STEP } = load("client/relationship-rail.tsx");
+  clearLaneCountCache();
+
+  const p1 = ref("agent", "h1", "p1");
+  const c1 = ref("agent", "h1", "c1");
+  const families = [{ parent: p1, children: [c1] }];
+  const scrollRef = { current: { scrollTo() {} } };
+
+  let hidden = false;
+  let yShift = 0;
+  let hookApi;
+  const capturedGutters = [];
+
+  function Row({ agentKey, register }) {
+    const nodeRef = React.useCallback((node) => register(agentKey, node), [agentKey, register]);
+    return React.createElement("View", { ref: nodeRef, testID: agentKey });
+  }
+
+  function Harness({ layoutKey = "ios-open", hasVisibleFamily = true }) {
+    const contentRef = React.useRef(null);
+    hookApi = useRelationshipRail(families, contentRef, scrollRef, { layoutKey, hasVisibleFamily });
+    capturedGutters.push(hookApi.gutterExtra);
+    return React.createElement(
+      "View",
+      { ref: contentRef, testID: "container" },
+      [p1.key, c1.key].map((key) => React.createElement(Row, { key, agentKey: key, register: hookApi.register })),
+    );
+  }
+
+  const createNodeMock = (element) => {
+    const id = element.props?.testID;
+    if (id === "container") {
+      return {
+        measureInWindow: (cb) => (hidden ? cb(0, 0, 0, 0) : cb(0, 100, 260, 600)),
+      };
+    }
+    if (id === p1.key) {
+      return {
+        measureLayout: (_c, onOk) => (hidden ? onOk(0, 0, 0, 0) : onOk(0, 20 + yShift, 260, 28)),
+        measureInWindow: (cb) => (hidden ? cb(0, 0, 0, 0) : cb(0, 120 + yShift, 260, 28)),
+      };
+    }
+    if (id === c1.key) {
+      return {
+        measureLayout: (_c, onOk) => (hidden ? onOk(0, 0, 0, 0) : onOk(0, 84 + yShift, 260, 28)),
+        measureInWindow: (cb) => (hidden ? cb(0, 0, 0, 0) : cb(0, 184 + yShift, 260, 28)),
+      };
+    }
+    return {};
+  };
+
+  let renderer;
+  act(() => {
+    renderer = create(React.createElement(Harness), { createNodeMock });
+  });
+  t.after(() => act(() => renderer.unmount()));
+
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(hookApi.rails.length, 1);
+  assert.equal(hookApi.gutterExtra, LANE_STEP);
+  assert.equal(hookApi.rails[0].parent, 34);
+
+  // Hide 1: measureInWindow returns 0x0 even before onContentLayout(0, 0) arrives.
+  hidden = true;
+  await act(async () => {
+    hookApi.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(hookApi.rails.length, 1, "iOS measureInWindow 0x0 must preserve rails");
+  assert.equal(hookApi.gutterExtra, LANE_STEP, "iOS measureInWindow 0x0 must preserve gutterExtra");
+
+  // Hide 2: onContentLayout(0, 0) + subsequent refresh while hidden.
+  await act(async () => {
+    hookApi.onContentLayout(0, 0);
+    hookApi.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(hookApi.rails.length, 1, "iOS onContentLayout(0, 0) must preserve rails");
+  assert.equal(hookApi.gutterExtra, LANE_STEP, "iOS onContentLayout(0, 0) must preserve gutterExtra");
+
+  // Confirm cache was not overwritten with 0 while hidden.
+  let probeApi;
+  function CacheProbe() {
+    const emptyRef = React.useRef(null);
+    probeApi = useRelationshipRail(families, emptyRef, scrollRef, { layoutKey: "ios-open" });
+    return null;
+  }
+  let probeRenderer;
+  act(() => {
+    probeRenderer = create(React.createElement(CacheProbe));
+  });
+  t.after(() => act(() => probeRenderer.unmount()));
+  assert.equal(probeApi.gutterExtra, LANE_STEP, "iOS laneCountCache must not be poisoned to 0 when hidden");
+
+  // Restore visible with shifted Y -> stable gutterExtra and updated coordinates.
+  hidden = false;
+  yShift = 16;
+  await act(async () => {
+    hookApi.onContentLayout(260, 600);
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(hookApi.rails.length, 1);
+  assert.equal(hookApi.gutterExtra, LANE_STEP);
+  assert.equal(hookApi.rails[0].parent, 50);
+  assert.equal(hookApi.rails[0].children[0].y, 114);
+  assert.ok(
+    capturedGutters.every((value) => value === LANE_STEP),
+    `iOS gutterExtra must stay ${LANE_STEP} throughout hide/restore (saw ${capturedGutters.join(",")})`,
+  );
+});
+
+test("loading state with contentRef.current === null never poisons measured state or laneCountCache", async (t) => {
+  const load = createLoader({
+    "react-native": { Platform: { OS: "ios" }, View: "View" },
+  });
+  const { useRelationshipRail, clearLaneCountCache, LANE_STEP } = load("client/relationship-rail.tsx");
+  clearLaneCountCache();
+
+  const p1 = ref("agent", "h1", "p1");
+  const c1 = ref("agent", "h1", "c1");
+  const families = [{ parent: p1, children: [c1] }];
+  const scrollRef = { current: { scrollTo() {} } };
+
+  let hookApi;
+
+  function Row({ agentKey, register }) {
+    const nodeRef = React.useCallback((node) => register(agentKey, node), [agentKey, register]);
+    return React.createElement("View", { ref: nodeRef, testID: agentKey });
+  }
+
+  function Harness({ loading, layoutKey }) {
+    const contentRef = React.useRef(null);
+    hookApi = useRelationshipRail(families, contentRef, scrollRef, {
+      layoutKey,
+      hasVisibleFamily: true,
+    });
+    if (loading) return React.createElement("View", { testID: "loading" });
+    return React.createElement(
+      "View",
+      { ref: contentRef, testID: "container" },
+      [p1.key, c1.key].map((key) => React.createElement(Row, { key, agentKey: key, register: hookApi.register })),
+    );
+  }
+
+  const createNodeMock = (element) => {
+    const id = element.props?.testID;
+    if (id === "container") return { measureInWindow: (cb) => cb(0, 100, 260, 600) };
+    if (id === p1.key) return { measureLayout: (_c, onOk) => onOk(0, 20, 260, 28) };
+    if (id === c1.key) return { measureLayout: (_c, onOk) => onOk(0, 84, 260, 28) };
+    return {};
+  };
+
+  let renderer;
+  act(() => {
+    renderer = create(React.createElement(Harness, { loading: true, layoutKey: "0|open" }), { createNodeMock });
+  });
+  t.after(() => act(() => renderer.unmount()));
+
+  // Let async refresh finish while contentRef.current is still null.
+  await act(async () => {
+    hookApi.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(hookApi.gutterExtra, LANE_STEP, "loading state must keep reserved 8px instead of dropping to 0");
+  assert.equal(hookApi.rails.length, 0);
+
+  // Confirm cache was not poisoned with 0 for the loading layoutKey.
+  let probeApi;
+  function Probe() {
+    const emptyRef = React.useRef(null);
+    probeApi = useRelationshipRail(families, emptyRef, scrollRef, {
+      layoutKey: "0|open",
+      hasVisibleFamily: true,
+    });
+    return null;
+  }
+  let probeRenderer;
+  act(() => {
+    probeRenderer = create(React.createElement(Probe));
+  });
+  t.after(() => act(() => probeRenderer.unmount()));
+  assert.equal(probeApi.gutterExtra, LANE_STEP, "cache must not have 0 written during loading");
+
+  // Once container & rows mount, measurement computes real rails cleanly.
+  act(() => {
+    renderer.update(React.createElement(Harness, { loading: false, layoutKey: "1|open" }));
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(hookApi.rails.length, 1);
+  assert.equal(hookApi.laneCount, 1);
+  assert.equal(hookApi.gutterExtra, LANE_STEP);
+});
+
+test("visible container folding all families still clears rails and gutterExtra immediately", async (t) => {
+  const load = createLoader({
+    "react-native": { Platform: { OS: "web" }, View: "View" },
+  });
+  const { useRelationshipRail, clearLaneCountCache, LANE_STEP } = load("client/relationship-rail.tsx");
+  clearLaneCountCache();
+
+  const p1 = ref("agent", "h1", "p1");
+  const c1 = ref("agent", "h1", "c1");
+  const families = [{ parent: p1, children: [c1] }];
+  const scrollRef = { current: { scrollTo() {} } };
+
+  let hookApi;
+
+  function Row({ agentKey, register }) {
+    const nodeRef = React.useCallback((node) => register(agentKey, node), [agentKey, register]);
+    return React.createElement("View", { ref: nodeRef, testID: agentKey });
+  }
+
+  function Harness({ layoutKey, hasVisibleFamily, visibleKeys }) {
+    const contentRef = React.useRef(null);
+    hookApi = useRelationshipRail(families, contentRef, scrollRef, { layoutKey, hasVisibleFamily });
+    return React.createElement(
+      "View",
+      { ref: contentRef, testID: "container" },
+      visibleKeys.map((key) => React.createElement(Row, { key, agentKey: key, register: hookApi.register })),
+    );
+  }
+
+  const createNodeMock = (element) => {
+    const id = element.props?.testID;
+    if (id === "container") return { getBoundingClientRect: () => ({ top: 100, width: 260, height: 80 }) };
+    if (id === p1.key) return { getBoundingClientRect: () => ({ top: 112, width: 260, height: 28 }) };
+    if (id === c1.key) return { getBoundingClientRect: () => ({ top: 148, width: 260, height: 28 }) };
+    return {};
+  };
+
+  let renderer;
+  act(() => {
+    renderer = create(
+      React.createElement(Harness, {
+        layoutKey: "open",
+        hasVisibleFamily: true,
+        visibleKeys: [p1.key, c1.key],
+      }),
+      { createNodeMock },
+    );
+  });
+  t.after(() => act(() => renderer.unmount()));
+  assert.equal(hookApi.rails.length, 1);
+  assert.equal(hookApi.gutterExtra, LANE_STEP);
+
+  // Container remains visibly sized (260x80), while user folds all families.
+  act(() => {
+    renderer.update(
+      React.createElement(Harness, {
+        layoutKey: "folded-all",
+        hasVisibleFamily: false,
+        visibleKeys: [],
+      }),
+    );
+  });
+  assert.equal(hookApi.rails.length, 0, "visible full fold clears rails synchronously");
+  assert.equal(hookApi.laneCount, 0, "visible full fold clears laneCount synchronously");
+  assert.equal(hookApi.gutterExtra, 0, "visible full fold clears gutterExtra synchronously");
+});
