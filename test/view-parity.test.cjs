@@ -213,7 +213,6 @@ test("By relation hides labels when showLabels is false", (t) => {
 
 test(
   "By relation shows labels when showLabels is true",
-  { todo: "By relation does not render workspace labels" },
   (t) => {
     const shown = mountFixture(t, { showLabels: true }, { byRelation: true });
     const shownText = textOf(shown.renderer.toJSON());

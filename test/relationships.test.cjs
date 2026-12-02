@@ -403,6 +403,41 @@ test("By relation view displays clickable tree rows with full project names, no 
   assert.equal(harness.scrollCalls.length, 0, "clicking a tree row must not call scrollTo");
 });
 
+test("By relation view shows workspace labels only when Labels display setting is on", async (t) => {
+  const withLabels = sampleCrossProjectData();
+  withLabels.workspaces[1].labels = ["urgent"];
+
+  const shownHarness = makeHarness({
+    projects: withLabels.projects,
+    workspaces: withLabels.workspaces,
+    agents: withLabels.agents,
+    groups: withLabels.groups,
+    appearance: { showLabels: true },
+  });
+  const shownRenderer = shownHarness.mount();
+  t.after(() => shownHarness.unmount());
+
+  act(() => {
+    shownRenderer.root.findByProps({ accessibilityLabel: "按关系", accessibilityRole: "button" }).props.onPress();
+  });
+  assert.ok(textOf(shownRenderer.toJSON()).includes("urgent"), "label chip shows in By relation when showLabels is true");
+
+  const hiddenHarness = makeHarness({
+    projects: withLabels.projects,
+    workspaces: withLabels.workspaces,
+    agents: withLabels.agents,
+    groups: withLabels.groups,
+    appearance: { showLabels: false },
+  });
+  const hiddenRenderer = hiddenHarness.mount();
+  t.after(() => hiddenHarness.unmount());
+
+  act(() => {
+    hiddenRenderer.root.findByProps({ accessibilityLabel: "按关系", accessibilityRole: "button" }).props.onPress();
+  });
+  assert.equal(textOf(hiddenRenderer.toJSON()).includes("urgent"), false, "label chip is hidden in By relation when showLabels is false");
+});
+
 test("By relation uses branch title for single-agent workspaces when Title is Branch and falls back when branch is null", (t) => {
   const data = sampleCrossProjectData();
   data.workspaces[3].branch = null;

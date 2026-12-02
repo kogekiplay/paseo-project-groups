@@ -18,7 +18,7 @@ import { compareWorkspaceTimes } from "./model";
 import { relationshipRows, type AgentRelationships } from "./relationship-model";
 import { familyColor, withAlpha } from "./relationship-rail";
 import { agentIndicator } from "./model";
-import { StatusDot, WorkspaceRow, indicatorColor, useRowStyles } from "./rows";
+import { MetaLine, StatusDot, WorkspaceRow, indicatorColor, useRowStyles } from "./rows";
 import { sidebarNavProps } from "./web";
 
 export interface RelationshipActions {
@@ -192,6 +192,7 @@ function AgentRowContent({
     title: (look.workspaceTitle === "branch" ? item.branch : null) ?? item.title ?? item.name,
     branch: item.branch,
     project: item.projectDisplayName,
+    labels: item.labels,
     additions: item.diffStat?.additions ?? 0,
     deletions: item.diffStat?.deletions ?? 0,
     indicator: item.indicator,
@@ -215,6 +216,7 @@ function AgentRowContent({
   const status = singleRoot && workspace ? workspace.indicator : agentStatus;
   const running = status === "running";
   const indicator = indicatorColor(status, theme);
+  const labels = look.showLabels && workspace ? workspace.labels : [];
   const showDiff = look.trailing === "diff" && ((workspace?.additions ?? 0) > 0 || (workspace?.deletions ?? 0) > 0);
   const lineColor = sidebar.highlighted.has(agent.key) ? theme.colors.accent : theme.colors.border;
 
@@ -265,12 +267,12 @@ function AgentRowContent({
             minWidth: 0,
             alignItems: "center",
             minHeight: look.row,
-            paddingVertical: workspace?.project ? 3 : 0,
+            paddingVertical: workspace?.project || labels.length ? 3 : 0,
             gap: 5,
           }}
         >
           {look.showStatusDots ? <StatusDot color={indicator} running={running} /> : null}
-          <View style={{ flex: 1, minWidth: 0, gap: workspace?.project ? 1 : 0 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: workspace?.project || labels.length ? 1 : 0 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
               <Text
                 selectable={false}
@@ -296,6 +298,9 @@ function AgentRowContent({
                   {workspace.project}
                 </Text>
               </View>
+            ) : null}
+            {labels.length ? (
+              <MetaLine hostId={workspaceRef.hostId} branch={null} labels={labels} theme={theme} />
             ) : null}
           </View>
         </Pressable>
