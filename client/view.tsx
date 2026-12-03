@@ -72,7 +72,7 @@ import {
   WorkspaceRow,
   useRowStyles,
 } from "./rows";
-import { useSettingsSaver } from "./save";
+import { useOptimisticSettings, type SettingsTransform } from "./save";
 import { activeFamily, agentRelationships, relationshipFamilies } from "./relationship-model";
 import { RelationshipRail, useRelationshipRail } from "./relationship-rail";
 import { RelationshipWorkspace, RelationshipsList, type RelationshipActions } from "./relationships";
@@ -363,37 +363,13 @@ function GroupsList(view: PluginSidebarViewProps) {
   const look = useLook();
   const styles = useRowStyles(view.theme);
 
-  const groupsSaver = useSettingsSaver(groupsState);
-  const layoutSaver = useSettingsSaver(layoutState);
-  const decorationsSaver = useSettingsSaver(decorationsState);
-
-  // Optimistic copies make drops and folding feel instant. They clear when a new revision
-  // arrives with no save left in flight, or when a save fails. Clearing between two queued
-  // saves would briefly show the first save without the second.
-  const [pendingPlacement, setPendingPlacement] = useState<Placement | null>(null);
-  const [pendingCollapsed, setPendingCollapsed] = useState<string[] | null>(null);
-  const groupsRevision = groupsState.status === "ready" ? groupsState.revision : null;
-  const layoutRevision = layoutState.status === "ready" ? layoutState.revision : null;
-  useEffect(() => {
-    if (!groupsSaver.busy()) setPendingPlacement(null);
-  }, [groupsRevision, groupsSaver]);
-  useEffect(() => {
-    if (!layoutSaver.busy()) setPendingCollapsed(null);
-  }, [layoutRevision, layoutSaver]);
-  const [pendingDecorations, setPendingDecorations] = useState<DecorationsValues | null>(null);
-  const decorationsRevision = decorationsState.status === "ready" ? decorationsState.revision : null;
-  useEffect(() => {
-    if (!decorationsSaver.busy()) setPendingDecorations(null);
-  }, [decorationsRevision, decorationsSaver]);
-  const decorationValues: DecorationsValues =
-    pendingDecorations ?? (decorationsState.status === "ready" ? decorationsState.values : EMPTY_DECORATIONS);
-
-  const groups: readonly ProjectGroup[] =
-    pendingPlacement?.groups ?? (groupsState.status === "ready" ? groupsState.values.groups : EMPTY_GROUPS);
-  const parents: Parents =
-    pendingPlacement?.parents ?? (groupsState.status === "ready" ? groupsState.values.parents : EMPTY_PARENTS);
-  const collapsedList: readonly string[] =
-    pendingCollapsed ?? (layoutState.status === "ready" ? layoutState.values.collapsed : EMPTY_KEYS);
+  const { values: placement, save: saveGroupsDocument } = useOptimisticSettings(groupsState);
+  const { values: layoutValues, save: saveLayout } = useOptimisticSettings(layoutState);
+  const { values: looks, save: saveDecorationsDocument } = useOptimisticSettings(decorationsState);
+  const decorationValues = looks ?? EMPTY_DECORATIONS;
+  const groups = placement?.groups ?? EMPTY_GROUPS;
+  const parents = placement?.parents ?? EMPTY_PARENTS;
+  const collapsedList = layoutValues?.collapsed ?? EMPTY_KEYS;
   const collapsed = useMemo(() => new Set(collapsedList), [collapsedList]);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -511,71 +487,68 @@ function GroupsList(view: PluginSidebarViewProps) {
    * cleanup first; its save then wins and this one conflicts, though the groups are already right.
    */
   const savePlacement = useCallback(
-    async (next: Placement, { quiet = false }: { quiet?: boolean } = {}) => {
-      if (groupsState.status !== "ready") return;
-      setPendingPlacement(next);
-      const saved = await groupsSaver.save(next);
-      if (!saved) {
-        setPendingPlacement(null);
-        if (!quiet) toast.error(t("toast.groupsSaveFailed"));
-      }
+    async (transform: SettingsTransform<Placement>, { quiet = false }: { quiet?: boolean } = {}) => {
+      const saved = await saveGroupsDocument(transform);
+      if (!saved && !quiet) toast.error(t("toast.groupsSaveFailed"));
+      return saved;
     },
-    [groupsSaver, groupsState.status, t, toast],
+    [saveGroupsDocument, t, toast],
   );
   const saveGroups = useCallback(
-    (next: ProjectGroup[]) => savePlacement({ groups: next, parents: { ...parents } }),
-    [parents, savePlacement],
+    (transform: SettingsTransform<ProjectGroup[]>) =>
+      savePlacement((current) => {
+        const next = transform(current.groups);
+        return next ? { ...current, groups: next } : null;
+      }),
+    [savePlacement],
   );
 
   const saveDecorations = useCallback(
-    async (next: DecorationsValues) => {
-      if (decorationsState.status !== "ready") {
+    async (transform: SettingsTransform<DecorationsValues>) => {
+      if (latest.current.decorationsStatus !== "ready") {
         toast.error(t("toast.looksNotLoaded"));
         return;
       }
-      setPendingDecorations(next);
-      const saved = await decorationsSaver.save(next);
-      if (!saved) {
-        setPendingDecorations(null);
-        toast.error(t("toast.looksSaveFailed"));
-      }
+      if (!(await saveDecorationsDocument(transform))) toast.error(t("toast.looksSaveFailed"));
     },
-    [decorationsSaver, decorationsState.status, t, toast],
+    [saveDecorationsDocument, t, toast],
   );
 
   /** Returns the document with one entry replaced, or removed when it is back to defaults. */
   const withDecoration = useCallback(
-    (kind: DecorationKind, key: string, decoration: Decoration | null): DecorationsValues | null => {
-      const bucket = { ...decorationValues[kind] };
-      const had = key in bucket;
-      if (!decoration || isEmptyDecoration(decoration)) {
-        if (!had) return null;
-        delete bucket[key];
-      } else {
-        bucket[key] = decoration;
-      }
-      return { ...decorationValues, [kind]: bucket };
-    },
-    [decorationValues],
+    (kind: DecorationKind, key: string, decoration: Decoration) =>
+      saveDecorations((current) => {
+        const bucket = { ...current[kind] };
+        if (isEmptyDecoration(decoration)) {
+          if (!(key in bucket)) return null;
+          delete bucket[key];
+        } else {
+          bucket[key] = decoration;
+        }
+        return { ...current, [kind]: bucket };
+      }),
+    [saveDecorations],
   );
 
-  /** Drops looks whose items are gone, so the stored document does not keep stale keys. */
   const withoutDecorations = useCallback(
-    (removals: readonly [DecorationKind, readonly string[]][]): DecorationsValues | null => {
-      let changed = false;
-      const next = { ...decorationValues };
-      for (const [kind, keys] of removals) {
-        const bucket = { ...next[kind] };
-        for (const key of keys) {
-          if (!(key in bucket)) continue;
-          delete bucket[key];
-          changed = true;
+    (removals: readonly [DecorationKind, readonly string[]][]) => {
+      if (latest.current.decorationsStatus !== "ready") return;
+      return saveDecorations((current) => {
+        let changed = false;
+        const next = { ...current };
+        for (const [kind, keys] of removals) {
+          const bucket = { ...next[kind] };
+          for (const key of keys) {
+            if (!(key in bucket)) continue;
+            delete bucket[key];
+            changed = true;
+          }
+          next[kind] = bucket;
         }
-        next[kind] = bucket;
-      }
-      return changed ? next : null;
+        return changed ? next : null;
+      });
     },
-    [decorationValues],
+    [saveDecorations],
   );
 
   const decorations = useMemo<Decorations>(
@@ -589,16 +562,11 @@ function GroupsList(view: PluginSidebarViewProps) {
 
   const toggle = useCallback(
     (key: string) => {
-      if (layoutState.status !== "ready") return;
-      const next = collapsed.has(key)
-        ? collapsedList.filter((item) => item !== key)
-        : [...collapsedList, key];
-      setPendingCollapsed(next);
-      void layoutSaver.save({ collapsed: next }).then((saved) => {
-        if (!saved) setPendingCollapsed(null);
-      });
+      void saveLayout(({ collapsed }) => ({
+        collapsed: collapsed.includes(key) ? collapsed.filter((item) => item !== key) : [...collapsed, key],
+      }));
     },
-    [collapsed, collapsedList, layoutSaver, layoutState.status],
+    [saveLayout],
   );
   /** Every group, Ungrouped section, project and sub-project. */
   const foldKeys = useMemo(
@@ -610,41 +578,45 @@ function GroupsList(view: PluginSidebarViewProps) {
     [groups, order, ungroupedSections],
   );
   const allFolded = foldKeys.every((key) => collapsed.has(key));
-  const foldAll = useCallback(() => {
-    if (layoutState.status !== "ready") return;
-    const next = foldAllKeys(collapsedList, foldKeys);
-    setPendingCollapsed(next);
-    void layoutSaver.save({ collapsed: next }).then((saved) => {
-      if (!saved) setPendingCollapsed(null);
-    });
-  }, [collapsedList, foldKeys, layoutSaver, layoutState.status]);
   const toggleGroup = useCallback((id: string) => toggle(`g:${id}`), [toggle]);
   const toggleProject = useCallback((key: string) => toggle(`p:${key}`), [toggle]);
 
   /** Unfolds sections so a project the user just moved is visible where it landed. */
   const reveal = useCallback(
     (keys: readonly string[]) => {
-      if (layoutState.status !== "ready" || !keys.some((key) => collapsed.has(key))) return;
-      const next = collapsedList.filter((item) => !keys.includes(item));
-      setPendingCollapsed(next);
-      void layoutSaver.save({ collapsed: next }).then((saved) => {
-        if (!saved) setPendingCollapsed(null);
+      void saveLayout(({ collapsed }) => {
+        const next = collapsed.filter((item) => !keys.includes(item));
+        return next.length < collapsed.length ? { collapsed: next } : null;
       });
     },
-    [collapsed, collapsedList, layoutSaver, layoutState.status],
+    [saveLayout],
   );
+  const foldAll = useCallback(() => {
+    if (allFolded) reveal(foldKeys);
+    else void saveLayout(({ collapsed }) =>
+      foldKeys.every((key) => collapsed.includes(key)) ? null : { collapsed: foldAllKeys(collapsed, foldKeys) },
+    );
+  }, [allFolded, foldKeys, reveal, saveLayout]);
 
   const onDrop = useCallback(
     (subject: DragSubject, target: DropTarget) => {
       if (subject.kind === "project") {
-        const next = placeProject(groups, parents, subject.key, target);
-        if (next) void savePlacement(next);
+        if (target.kind === "group-at") return;
+        void savePlacement(({ groups, parents }) =>
+          target.kind === "ungroup" || groups.some((group) => group.id === target.groupId)
+            ? placeProject(groups, parents, subject.key, target)
+            : null,
+        );
         return;
       }
-      const next = target.kind === "group-at" ? moveGroup(groups, subject.id, target.index) : null;
-      if (next) void saveGroups(next);
+      if (target.kind !== "group-at") return;
+      const before = groups[target.index]?.id;
+      void saveGroups((current) => {
+        const index = before === undefined ? current.length : current.findIndex((group) => group.id === before);
+        return index < 0 ? null : moveGroup(current, subject.id, index);
+      });
     },
-    [groups, parents, saveGroups, savePlacement],
+    [groups, saveGroups, savePlacement],
   );
 
   const viewportRef = useRef<View>(null);
@@ -779,13 +751,14 @@ function GroupsList(view: PluginSidebarViewProps) {
   };
 
   const createGroup = useCallback(() => {
-    const created = addGroup(
-      groups,
-      nextGroupName(groups, (number) => t("group.defaultName", { number })),
-    );
-    setRenamingId(created.id);
-    void saveGroups(created.groups);
-  }, [groups, saveGroups, t]);
+    // Allocate the ID once so the draft and a rebased write refer to the same group.
+    const { id } = addGroup([], "");
+    setRenamingId(id);
+    void saveGroups((current) => [
+      { id, name: nextGroupName(current, (number) => t("group.defaultName", { number })), projects: [] },
+      ...current,
+    ]);
+  }, [saveGroups, t]);
 
   const rename = useCallback(
     (id: string, name: string) => {
@@ -793,29 +766,47 @@ function GroupsList(view: PluginSidebarViewProps) {
       if (renamingRef.current !== id) return;
       renamingRef.current = null;
       setRenamingId(null);
-      const next = renameGroup(groups, id, name);
-      if (next) void saveGroups(next);
+      void saveGroups((current) => renameGroup(current, id, name));
     },
-    [groups, saveGroups],
+    [saveGroups],
   );
   const cancelRename = useCallback(() => {
     renamingRef.current = null;
     setRenamingId(null);
   }, []);
 
+  const currentSettings = { groupsState, decorationsStatus: decorationsState.status, order, savePlacement };
+  const latest = useRef(currentSettings);
+  latest.current = currentSettings;
+  const deleteGroup = useCallback(
+    async (id: string, confirmed: boolean) => {
+      const saved = await saveGroups((current) => {
+        const group = current.find((item) => item.id === id);
+        return group && (confirmed || group.projects.length === 0) ? removeGroup(current, id) : null;
+      });
+      const state = latest.current.groupsState;
+      if (!saved || state.status !== "ready") return;
+      const remaining = state.values.groups.find((item) => item.id === id);
+      if (!remaining) await withoutDecorations([["groups", [id]]]);
+      else if (!confirmed && remaining.projects.length > 0) {
+        // An empty group can gain members on another device while the delete is queued.
+        setDialog((current) => current ?? { kind: "delete-group", group: remaining });
+      }
+    },
+    [saveGroups, withoutDecorations],
+  );
+
   const requestDelete = useCallback(
     (id: string) => {
       const group = groups.find((item) => item.id === id);
       if (!group) return;
-      if (group.projects.some((key) => byKey.has(key))) {
+      if (group.projects.length > 0) {
         setDialog({ kind: "delete-group", group });
         return;
       }
-      void saveGroups(removeGroup(groups, id));
-      const cleaned = withDecoration("groups", id, null);
-      if (cleaned) void saveDecorations(cleaned);
+      void deleteGroup(id, false);
     },
-    [byKey, groups, saveDecorations, saveGroups, withDecoration],
+    [deleteGroup, groups],
   );
 
   const openProjectMenu = useCallback(
@@ -838,31 +829,27 @@ function GroupsList(view: PluginSidebarViewProps) {
   const chooseGroup = useCallback(
     (reference: ProjectRef, groupId: string | null) => {
       setDialog(null);
-      // Picking the group the project is already in must not move it to the end.
-      if (!(reference.key in parents) && groupOfProject(groups, reference.key) === groupId) return;
-      const next = placeProject(
-        groups,
-        parents,
-        reference.key,
-        groupId === null ? { kind: "ungroup" } : { kind: "into-group", groupId },
-      );
-      if (!next) return;
-      void savePlacement(next);
+      void savePlacement(({ groups, parents }) => {
+        // Picking the same group keeps the project's place in it.
+        if (!(reference.key in parents) && groupOfProject(groups, reference.key) === groupId) return null;
+        if (groupId !== null && !groups.some((group) => group.id === groupId)) return null;
+        return placeProject(
+          groups, parents, reference.key, groupId === null ? { kind: "ungroup" } : { kind: "into-group", groupId },
+        );
+      });
       reveal([groupId === null ? ungroupedKeyOf(reference.key) : `g:${groupId}`]);
     },
-    [groups, parents, reveal, savePlacement, ungroupedKeyOf],
+    [reveal, savePlacement, ungroupedKeyOf],
   );
 
   const chooseParent = useCallback(
     (reference: ProjectRef, parentKey: string) => {
       setDialog(null);
-      const next = nestProject(groups, parents, reference.key, parentKey);
-      if (!next) return;
-      void savePlacement(next);
+      void savePlacement(({ groups, parents }) => nestProject(groups, parents, reference.key, parentKey));
       const parentGroup = groupOfProject(groups, parentKey);
       reveal([`p:${parentKey}`, parentGroup === null ? ungroupedKeyOf(parentKey) : `g:${parentGroup}`]);
     },
-    [groups, parents, reveal, savePlacement, ungroupedKeyOf],
+    [groups, reveal, savePlacement, ungroupedKeyOf],
   );
 
   /** Back to the top level, right after its parent so it stays where the user was looking. */
@@ -872,14 +859,15 @@ function GroupsList(view: PluginSidebarViewProps) {
       const parent = parents[reference.key];
       if (parent === undefined) return;
       const groupId = groupOfProject(groups, parent);
-      const next = placeProject(
-        groups,
-        parents,
-        reference.key,
-        groupId === null ? { kind: "ungroup" } : { kind: "project-after", groupId, projectKey: parent },
-      );
-      if (!next) return;
-      void savePlacement(next);
+      void savePlacement(({ groups, parents }) => {
+        const currentParent = parents[reference.key];
+        if (currentParent === undefined) return null;
+        const currentGroup = groupOfProject(groups, currentParent);
+        return placeProject(
+          groups, parents, reference.key,
+          currentGroup === null ? { kind: "ungroup" } : { kind: "project-after", groupId: currentGroup, projectKey: currentParent },
+        );
+      });
       reveal([groupId === null ? ungroupedKeyOf(reference.key) : `g:${groupId}`]);
     },
     [groups, parents, reveal, savePlacement, ungroupedKeyOf],
@@ -888,8 +876,6 @@ function GroupsList(view: PluginSidebarViewProps) {
   // A parent missing from the list may still be loading or on a reconnecting host. Only the
   // daemon's own answer that it has no such project counts as a removal; any failure keeps the
   // links and tries again later.
-  const latest = useRef({ groups, parents, order, savePlacement });
-  latest.current = { groups, parents, order, savePlacement };
   const missingParents = layout.missingParents.join("\n");
   const [parentCheck, setParentCheck] = useState(0);
   useEffect(() => {
@@ -906,9 +892,11 @@ function GroupsList(view: PluginSidebarViewProps) {
             return parsed !== null && parsed.hostId === daemon.serverId && !listed.has(parsed.projectId);
           });
           if (!gone.length) return;
-          const { groups, parents, order, savePlacement } = latest.current;
-          const next = dropProjects(groups, parents, gone, order);
-          if (next) void savePlacement(next, { quiet: true });
+          const { order, savePlacement } = latest.current;
+          void savePlacement(
+            ({ groups, parents }) => dropProjects(groups, parents, gone, order),
+            { quiet: true },
+          );
         },
         () => {
           if (!cancelled) retry = setTimeout(() => setParentCheck((count) => count + 1), PARENT_CHECK_RETRY_MS);
@@ -927,7 +915,9 @@ function GroupsList(view: PluginSidebarViewProps) {
       setRemoving(true);
       try {
         const result = await removeProjectCall({ projectId: reference.id, hostId: reference.hostId });
-        setDialog(null);
+        setDialog((current) =>
+          current?.kind === "remove-project" && current.reference.key === reference.key ? null : current,
+        );
         toast.show(
           result.removedWorkspaceIds.length
             ? t("project.removedWithWorkspaces", { count: result.removedWorkspaceIds.length })
@@ -935,20 +925,20 @@ function GroupsList(view: PluginSidebarViewProps) {
         );
         // Drop the removed project and its look so no stale key stays behind. Its sub-projects
         // take its place.
-        const next = dropProjects(groups, parents, [reference.key], order);
-        if (next) void savePlacement(next);
-        const cleaned = withoutDecorations([
+        const removedKeys = result.removedWorkspaceIds.map((id) => JSON.stringify([reference.hostId, id]));
+        const { order, savePlacement } = latest.current;
+        void savePlacement(({ groups, parents }) => dropProjects(groups, parents, [reference.key], order));
+        void withoutDecorations([
           ["projects", [reference.key]],
-          ["workspaces", workspaceKeys],
+          ["workspaces", [...workspaceKeys, ...removedKeys]],
         ]);
-        if (cleaned) void saveDecorations(cleaned);
       } catch (error) {
         toast.error(t("project.removeFailed", { reason: errorText(error) }));
       } finally {
         setRemoving(false);
       }
     },
-    [groups, order, parents, removeProjectCall, saveDecorations, savePlacement, t, toast, withoutDecorations],
+    [removeProjectCall, t, toast, withoutDecorations],
   );
 
   if (groupsState.status === "loading" || layoutState.status === "loading") {
@@ -1200,8 +1190,7 @@ function GroupsList(view: PluginSidebarViewProps) {
               setDialog({ kind: "decorate", target: { kind: "workspaces", key: dialog.reference.key, name } })
             }
             onArchived={() => {
-              const cleaned = withoutDecorations([["workspaces", [dialog.reference.key]]]);
-              if (cleaned) void saveDecorations(cleaned);
+              void withoutDecorations([["workspaces", [dialog.reference.key]]]);
             }}
             onClose={closeDialog}
           />
@@ -1214,8 +1203,7 @@ function GroupsList(view: PluginSidebarViewProps) {
             onSave={(decoration) => {
               const target = dialog.target;
               setDialog(null);
-              const next = withDecoration(target.kind, target.key, decoration);
-              if (next) void saveDecorations(next);
+              void withDecoration(target.kind, target.key, decoration);
             }}
             onClose={closeDialog}
           />
@@ -1223,14 +1211,11 @@ function GroupsList(view: PluginSidebarViewProps) {
         {dialog?.kind === "delete-group" ? (
           <DeleteGroupDialog
             group={dialog.group}
-            count={dialog.group.projects.filter((key) => byKey.has(key)).length}
             theme={view.theme}
             onConfirm={() => {
               const id = dialog.group.id;
               setDialog(null);
-              void saveGroups(removeGroup(groups, id));
-              const cleaned = withDecoration("groups", id, null);
-              if (cleaned) void saveDecorations(cleaned);
+              void deleteGroup(id, true);
             }}
             onClose={closeDialog}
           />

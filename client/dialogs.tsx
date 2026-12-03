@@ -735,13 +735,11 @@ function WorkspaceLabelsDialog({
 
 export function DeleteGroupDialog({
   group,
-  count,
   theme,
   onConfirm,
   onClose,
 }: {
   group: ProjectGroup;
-  count: number;
   theme: Theme;
   onConfirm: () => void;
   onClose: () => void;
@@ -750,7 +748,7 @@ export function DeleteGroupDialog({
   return (
     <Modal title={t("group.deleteTitle", { name: group.name })} open onOpenChange={closeOnDismiss(onClose)}>
       <Modal.Content>
-        <Body theme={theme}>{t("group.deleteBody", { count })}</Body>
+        <Body theme={theme}>{t("group.deleteBody", { count: group.projects.length })}</Body>
         <Buttons>
           <DialogButton label={t("common.cancel")} theme={theme} onPress={onClose} />
           <DialogButton label={t("group.deleteConfirm")} theme={theme} kind="danger" onPress={onConfirm} />
