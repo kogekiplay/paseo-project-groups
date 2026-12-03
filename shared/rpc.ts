@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, PLUGIN_SVG_ICON_MAX_BYTES } from "@getpaseo/plugin";
 import { z } from "zod";
 
 /**
@@ -8,7 +8,7 @@ import { z } from "zod";
  */
 export const removeProjectRpc = defineRpc({
   name: "project.remove",
-  input: z.object({ projectId: z.string().min(1), hostId: z.string().min(1).optional() }),
+  input: z.object({ projectId: z.string().min(1), hostId: z.string().refine((id) => id.trim().length > 0) }),
   output: z.object({ removedWorkspaceIds: z.array(z.string()) }),
 });
 
@@ -22,17 +22,26 @@ export const projectIdsRpc = defineRpc({
   output: z.object({ serverId: z.string(), projectIds: z.array(z.string()) }),
 });
 
+// Match Paseo's maximum custom icon size. Base64 encodes each three bytes as four characters.
+export const MAX_ICON_BYTES = 512 * 1024;
+export const MAX_ICON_BASE64_LENGTH = 4 * Math.ceil(MAX_ICON_BYTES / 3);
+export const MAX_ICON_URI_LENGTH = "data:image/jpeg;base64,".length + MAX_ICON_BASE64_LENGTH;
+
 /** Paseo's uploaded or discovered icon. SVGs use the host renderer on native clients too. */
 export const projectIconSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("image"), uri: z.string() }),
-  z.object({ kind: z.literal("svg"), svg: z.string() }),
+  z.object({ kind: z.literal("image"), uri: z.string().max(MAX_ICON_URI_LENGTH) }),
+  z.object({ kind: z.literal("svg"), svg: z.string().max(PLUGIN_SVG_ICON_MAX_BYTES) }),
 ]);
 
 export type ProjectIcon = z.infer<typeof projectIconSchema>;
 
 export const projectIconRpc = defineRpc({
   name: "project.icon",
-  input: z.object({ hostId: z.string().min(1), projectId: z.string().min(1) }),
+  input: z.object({
+    hostId: z.string().min(1),
+    projectId: z.string().min(1),
+    revision: z.string().nullable().optional(),
+  }),
   output: z.object({ icon: projectIconSchema.nullable() }),
 });
 

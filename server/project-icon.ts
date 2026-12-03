@@ -1,125 +1,135 @@
 /// <reference types="node" />
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
-import { findSvgIconProblem, type RpcInput, type RpcOutput } from "@getpaseo/plugin";
-import type { projectIconRpc, ProjectIcon } from "../shared/rpc";
+import { createHash } from "node:crypto";
+import { TextDecoder } from "node:util";
+import { findSvgIconProblem, PLUGIN_SVG_ICON_MAX_BYTES, type RpcInput, type RpcOutput } from "@getpaseo/plugin";
+import { MAX_ICON_BYTES, MAX_ICON_URI_LENGTH, type projectIconRpc, type ProjectIcon } from "../shared/rpc";
+import type { DaemonConnection, DaemonIcon, LocalDaemon } from "./daemon";
 
-export interface IconDaemon {
-  connect(): Promise<void>;
-  close(): Promise<void>;
-  getLastServerInfoMessage(): { serverId: string } | null;
-  listProjects(): Promise<unknown>;
-  getProjectIcon(projectId: string): Promise<{
-    icon: { mimeType: string; data: string } | null;
-    error?: string | null;
-  }>;
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const RASTER_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+function paddingOf(data: string): number {
+  return data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
 }
 
-/** Calls the public PaseoApi lacks: label colors, read state and project removal. */
-export interface LocalDaemon extends IconDaemon {
-  listProjects(): Promise<{ projects?: readonly { projectId?: unknown }[] }>;
-  removeProject(projectId: string): Promise<{ removedWorkspaceIds?: readonly string[] }>;
-  listWorkspaceLabels(): Promise<{ labels: readonly { name: string; color: string }[] }>;
-  clearWorkspaceAttention(workspaceId: string): Promise<void>;
-  markWorkspaceUnread(workspaceId: string): Promise<void>;
+function fitsIconBudget(data: string, maxBytes: number): boolean {
+  return data.length <= 4 * Math.ceil(maxBytes / 3) && data.length * 3 / 4 - paddingOf(data) <= maxBytes;
 }
 
-/** The public PaseoApi has no icon read yet. Isolate the host-version adapter here. */
-export async function connectLocalDaemon(clientId = "cid_project_groups_icons"): Promise<LocalDaemon> {
-  const entry = process.argv[1];
-  if (!entry) throw new Error("Paseo host modules are unavailable");
-  const require = createRequire(entry);
-  const load = (name: string) => import(pathToFileURL(require.resolve(name)).href);
-  const [client, control, ws] = await Promise.all([
-    load("@getpaseo/client/internal/daemon-client"),
-    load("@getpaseo/server/daemon-control"),
-    load("ws"),
-  ]);
-  const home = process.env.PASEO_HOME || control.resolvePaseoHome(process.env);
-  const listen = (await control.readDaemonInstance(home))?.listen?.trim();
-  if (!listen) throw new Error("Paseo daemon address is unavailable");
-  const socketPath = listen.startsWith("unix://") || listen.startsWith("/")
-    ? listen.replace(/^unix:\/\//, "")
-    : undefined;
-  const url = socketPath ? `ws+unix://${socketPath}:/ws` : `ws://${listen}/ws`;
-  const WebSocket = ws.default ?? ws.WebSocket;
-  const daemon: LocalDaemon = new client.DaemonClient({
-    url,
-    clientId,
-    clientType: "cli",
-    localCredential: () => control.readLocalCredentialForTarget(home, listen) ?? undefined,
-    connectTimeoutMs: 10_000,
-    reconnect: { enabled: false },
-    webSocketFactory: (target: string, config?: { headers?: Record<string, string>; protocols?: string[] }) =>
-      new WebSocket(target, config?.protocols, { headers: config?.headers, ...(socketPath ? { socketPath } : {}) }),
-  });
-  try {
-    await daemon.connect();
-    return daemon;
-  } catch (error) {
-    await daemon.close().catch(() => {});
-    throw error;
-  }
+function validBase64(data: string, maxBytes: number): boolean {
+  if (typeof data !== "string" || !data.length || data.length % 4 || !fitsIconBudget(data, maxBytes)) return false;
+  const padding = paddingOf(data);
+  const end = data.length - padding;
+  if (/[^A-Za-z0-9+/]/.test(data.slice(0, end))) return false;
+  // Node's decoder also accepts noncanonical padding bits. Paseo sends canonical base64.
+  return !padding || BASE64.indexOf(data[end - 1]) % (padding === 2 ? 16 : 4) === 0;
 }
 
-export function renderableIcon(icon: { mimeType: string; data: string } | null): ProjectIcon | null {
+export function renderableIcon(icon: DaemonIcon | null): ProjectIcon | null {
   if (!icon) return null;
-  if (icon.mimeType === "image/svg+xml") {
-    const svg = Buffer.from(icon.data, "base64").toString("utf8")
-      .replace(/^\s*<\?xml[^>]*\?>\s*/i, "");
+  const isSvg = icon.mimeType === "image/svg+xml";
+  if (!isSvg && !RASTER_TYPES.has(icon.mimeType)) return null;
+  if (!validBase64(icon.data, isSvg ? PLUGIN_SVG_ICON_MAX_BYTES : MAX_ICON_BYTES)) return null;
+  if (isSvg) {
+    let svg: string;
+    try {
+      svg = utf8.decode(Buffer.from(icon.data, "base64")).replace(/^\s*<\?xml[^>]*\?>\s*/i, "");
+    } catch {
+      return null;
+    }
     return findSvgIconProblem(svg) ? null : { kind: "svg", svg };
   }
-  if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(icon.mimeType)) return null;
-  return { kind: "image", uri: `data:${icon.mimeType};base64,${icon.data}` };
+  const uri = `data:${icon.mimeType};base64,${icon.data}`;
+  return uri.length <= MAX_ICON_URI_LENGTH ? { kind: "image", uri } : null;
 }
 
-/** Share one local connection across rows; release it when the plugin unloads. */
-export function createProjectIconReader(connect: () => Promise<IconDaemon> = connectLocalDaemon) {
-  let connection: Promise<IconDaemon> | null = null;
-  let stopped = false;
-  const refreshes = new WeakMap<IconDaemon, Promise<unknown>>();
-  const drop = async (pending: Promise<IconDaemon>) => {
-    if (connection === pending) connection = null;
-    await pending.then((daemon) => daemon.close()).catch(() => {});
-  };
+type ProjectRevision = { projectIconRevision?: string; projectCustomIconRevision?: string | null };
+
+type Snapshot = {
+  revisions: Map<string, ProjectRevision>;
+  refreshedAt: number;
+  readers: number;
+};
+
+type RefreshState = { pending?: Promise<Snapshot>; latest?: Snapshot };
+
+// Rows mounted in adjacent render batches can reuse a recent snapshot when their revision matches.
+const SNAPSHOT_WINDOW_MS = 100;
+
+function revisionMismatch() {
+  return new Error("Project icon revision changed during read");
+}
+
+function verifyIconRevision(icon: DaemonIcon | null, revision: string | undefined) {
+  if (!icon) {
+    if (revision === "automatic:none:v1" || revision?.startsWith("custom:none:")) return;
+    throw revisionMismatch();
+  }
+  const fingerprint = /^(?:automatic|custom):([a-f\d]{64})$/.exec(revision ?? "")?.[1];
+  if (!fingerprint || !fitsIconBudget(icon.data, MAX_ICON_BYTES)) throw revisionMismatch();
+  // The daemon can update its session snapshot between listProjects and getProjectIcon.
+  const actual = createHash("sha256").update(icon.mimeType).update("\0").update(icon.data).digest("hex");
+  if (actual !== fingerprint) throw revisionMismatch();
+}
+
+export function createProjectIconReader(connection: DaemonConnection) {
+  const refreshes = new WeakMap<LocalDaemon, RefreshState>();
+
   return {
-    async read({ hostId, projectId }: RpcInput<typeof projectIconRpc>): Promise<RpcOutput<typeof projectIconRpc>> {
-      if (stopped) return { icon: null };
-      const pending = connection ??= connect();
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const icon = await Promise.race([
-          pending.then(async (daemon) => {
-            // Never interpret another host's project ID on this daemon.
-            if (stopped || daemon.getLastServerInfoMessage()?.serverId !== hostId) return null;
-            // Icon bytes belong to the daemon session's last project snapshot.
-            // Coalesce concurrent rows, then refresh again for a new icon query.
-            let refresh = refreshes.get(daemon);
-            if (!refresh) {
-              refresh = daemon.listProjects().finally(() => refreshes.delete(daemon));
-              refreshes.set(daemon, refresh);
+    read({ hostId, projectId, revision }: RpcInput<typeof projectIconRpc>): Promise<RpcOutput<typeof projectIconRpc>> {
+      return connection.run(async (daemon, call) => {
+        if (daemon.getLastServerInfoMessage()?.serverId !== hostId) return { icon: null };
+        let state = refreshes.get(daemon);
+        if (!state) refreshes.set(daemon, state = {});
+        const refreshState = state;
+        function refresh() {
+          return refreshState.pending ??= call(() => daemon.listProjects()).then(({ projects }) => {
+            const revisions = new Map<string, ProjectRevision>();
+            if (Array.isArray(projects)) {
+              for (const project of projects) {
+                if (typeof project?.projectId === "string") {
+                  revisions.set(project.projectId, {
+                    projectCustomIconRevision: project.projectCustomIconRevision,
+                    projectIconRevision: project.projectIconRevision,
+                  });
+                }
+              }
             }
-            await refresh;
-            if (stopped) return null;
-            const result = await daemon.getProjectIcon(projectId);
-            if (result.error) throw new Error(result.error);
-            return renderableIcon(result.icon);
-          }),
-          new Promise<never>((_, reject) => {
-            timeout = setTimeout(() => reject(new Error("Project icon request timed out")), 10_000);
-          }),
-        ]);
-        return { icon };
-      } catch (error) {
-        await drop(pending);
-        throw error;
-      } finally {
-        clearTimeout(timeout);
-      }
-    },
-    async close() {
-      stopped = true;
-      if (connection) await drop(connection);
+            const snapshot = { revisions, refreshedAt: Date.now(), readers: 0 };
+            refreshState.latest = snapshot;
+            return snapshot;
+          }).finally(() => { refreshState.pending = undefined; });
+        }
+        function matches(project: ProjectRevision | undefined) {
+          return (project?.projectCustomIconRevision ?? project?.projectIconRevision) === revision;
+        }
+
+        const recent = state.latest;
+        const reuseRecent = recent && (revision == null
+          ? recent.readers > 0
+          : Date.now() - recent.refreshedAt <= SNAPSHOT_WINDOW_MS && matches(recent.revisions.get(projectId)));
+        let snapshot = await (state.pending ?? (reuseRecent ? recent : refresh()));
+        let project = snapshot.revisions.get(projectId);
+        if (revision != null && !matches(project)) {
+          // Reuse a newer in-flight or completed refresh, or start one if this was still the latest.
+          if (state.pending || !state.latest || state.latest === snapshot) snapshot = await refresh();
+          else snapshot = state.latest;
+          project = snapshot.revisions.get(projectId);
+          if (!matches(project)) throw revisionMismatch();
+        }
+        snapshot.readers++;
+        try {
+          const result = await call(() => daemon.getProjectIcon(projectId));
+          if (result.error) throw new Error(result.error);
+          if (revision != null && project?.projectIconRevision != null) {
+            verifyIconRevision(result.icon, project.projectIconRevision);
+          }
+          return { icon: renderableIcon(result.icon) };
+        } finally {
+          snapshot.readers--;
+        }
+      });
     },
   };
 }

@@ -1,4 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { createDaemonConnection } from "./server/daemon";
 import { createProjectActions } from "./server/remove-project";
 import { createProjectIconReader } from "./server/project-icon";
 import { createWorkspaceActions } from "./server/workspace-actions";
@@ -9,15 +10,14 @@ export default function contribute(server: PluginServerContext) {
   // Host-scoped documents are stored by the daemon, so the server entry registers them.
   server.registerSettings(groupsDocument);
   server.registerSettings(decorationsDocument);
-  const projects = createProjectActions();
+  const daemon = createDaemonConnection();
+  const projects = createProjectActions(daemon);
   server.handle(removeProjectRpc, projects.removeProject);
   server.handle(projectIdsRpc, projects.projectIds);
-  const icons = createProjectIconReader();
+  const icons = createProjectIconReader(daemon);
   server.handle(projectIconRpc, icons.read);
-  const workspaces = createWorkspaceActions();
+  const workspaces = createWorkspaceActions(daemon);
   server.handle(labelCatalogRpc, workspaces.labels);
   server.handle(markWorkspaceRpc, workspaces.mark);
-  return async () => {
-    await Promise.all([icons.close(), workspaces.close()]);
-  };
+  return daemon.close;
 }
