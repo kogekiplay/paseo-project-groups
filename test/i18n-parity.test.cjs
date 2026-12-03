@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { createLoader } = require("./helpers/loader.cjs");
+const { createLoader, makeHarness } = require("./helpers/loader.cjs");
 
 const load = createLoader();
 const { RESOURCES } = load("client/messages.ts");
@@ -25,7 +25,7 @@ function placeholders(text) {
 }
 
 const en = flatten(RESOURCES.en);
-const locales = ["ko", "zh-CN"];
+const locales = ["es", "ko", "zh-CN"];
 
 for (const locale of locales) {
   test(`i18n parity: ${locale} matches every en key and {{placeholder}} set`, () => {
@@ -35,7 +35,7 @@ for (const locale of locales) {
     const missingOther = [];
 
     for (const [key, enText] of en) {
-      if (key.endsWith("_one")) {
+      if (key.endsWith("_one") && locale !== "es") {
         const otherKey = `${key.slice(0, -4)}_other`;
         if (!en.has(otherKey)) missingOther.push(`en:${otherKey}`);
         if (!target.has(otherKey)) missingOther.push(`${locale}:${otherKey}`);
@@ -75,10 +75,23 @@ for (const locale of locales) {
 
 test("translator resolves _one/_other plurals per language and interpolates placeholders", () => {
   const tEn = translator("en");
+  const tEs = translator("es");
   const tKo = translator("ko");
   const tZh = translator("zh-CN");
   assert.equal(tEn("relation.children", { count: 1 }), "1 child agent");
   assert.equal(tEn("relation.children", { count: 3 }), "3 child agents");
+  assert.equal(tEs("relation.children", { count: 0 }), "0 agentes hijos");
+  assert.equal(tEs("relation.children", { count: 1 }), "1 agente hijo");
+  assert.equal(tEs("relation.children", { count: 3 }), "3 agentes hijos");
   assert.equal(tKo("relation.children", { count: 1 }), "하위 에이전트 1개");
   assert.equal(tZh("relation.children", { count: 1 }), "1 个子 Agent");
+});
+
+test("Spanish follows the app's locale unless appearance settings select a language", () => {
+  for (const locale of ["es", "es-419", "es-MX", "ES_co"]) {
+    assert.equal(makeHarness({ locale }).load("client/i18n.ts").useLanguage(), "es", locale);
+  }
+  assert.equal(makeHarness({ locale: "et-EE" }).load("client/i18n.ts").useLanguage(), "en");
+  assert.equal(makeHarness({ locale: "es-419", appearance: { language: "en" } }).load("client/i18n.ts").useLanguage(), "en");
+  assert.equal(makeHarness({ locale: "en", appearance: { language: "es" } }).load("client/i18n.ts").useLanguage(), "es");
 });

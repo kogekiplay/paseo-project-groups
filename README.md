@@ -2,7 +2,7 @@
 
 Sort Paseo sidebar projects into groups you can drag, fold and color.
 
-**Languages:** English, Korean (한국어), Simplified Chinese (简体中文)
+**Languages:** English, Korean (한국어), Simplified Chinese (简体中文), Spanish (Español)
 
 ![Project groups](assets/thumbnail.png)
 
@@ -33,7 +33,7 @@ Installing does not change the sidebar. Open **Settings → Sidebar** and set **
 - Move through the list with the keyboard in the desktop app and browser, including jumps to an agent's parent and siblings.
 - Use the ⋯ menus to move, rename, label, pin, archive or remove things, mark a workspace as read or unread, and open a project's settings.
 - Change how workspaces are sorted, titled and labeled from a **Display** menu like the one in Paseo's own sidebar, and text size, row height, space between groups and indentation per device in the settings.
-- Read the plugin in English, Korean or Simplified Chinese.
+- Read the plugin in English, Korean, Simplified Chinese or Spanish.
 
 On a phone or tablet, long-press a name before dragging. A quick swipe scrolls the list.
 

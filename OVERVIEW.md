@@ -1,4 +1,4 @@
-**Languages:** English, Korean (한국어) and Simplified Chinese (简体中文). The plugin follows the app's language, or you can pick one in its settings.
+**Languages:** English, Korean (한국어), Simplified Chinese (简体中文) and Spanish (Español). The plugin follows the app's language, or you can pick one in its settings.
 
 Paseo lists every project in one long column. Once you have a dozen or so, finding one means scrolling. This plugin lets you put projects into groups like Work, Clients or Side projects, and fold the groups you aren't using right now. When an agent hands work to sub-agents in other workspaces, lines show which belong together.
 
@@ -89,7 +89,7 @@ The button at the right end of the toolbar opens a **Display** menu like the one
 - whether group names are bold
 - which details show: project icons, host name tags, status dots, status on folded rows, the Pinned section, relationship lines
 - how workspaces show: sorted by name, creation or last prompt; titled by their title or branch name; a branch line and labels under the name; changed lines, last activity or nothing right of the name; and whether background workspaces show
-- the language: same as the app, English, Korean or Simplified Chinese
+- the language: same as the app, English, Korean, Simplified Chinese or Spanish
 
 Settings are saved per device, so your phone and your computer can look different.
 
