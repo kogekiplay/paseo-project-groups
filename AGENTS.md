@@ -8,7 +8,7 @@ contributor's own setup and is never committed.
 
 - Open an issue before a PR. One issue per PR, small diffs, no new settings unless the issue asks.
 - Every bug fix comes with a test that fails without the fix.
-- New UI strings: add them to en, ko and zh-CN in `client/messages.ts`.
+- New UI strings: add them to en, es, ko and zh-CN in `client/messages.ts`.
 - A new display option must work in both By project and By relation (`test/view-parity.test.cjs`).
 
 ## Commands
