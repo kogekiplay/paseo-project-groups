@@ -10,24 +10,140 @@ import {
 import type { WorkspaceIndicator } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Pressable, Text, View } from "react-native";
 import { useDecorations } from "./decor";
 import { useT } from "./i18n";
 import { useLook } from "./look";
 import { compareWorkspaceTimes } from "./model";
-import { relationshipRows, type AgentRelationships } from "./relationship-model";
-import { familyColor, withAlpha } from "./relationship-rail";
+import { activeFamily, relationshipRows, type AgentRelationships, type RelationshipFamily } from "./relationship-model";
+import { RelationshipRail, familyColor, withAlpha, type RailSegment } from "./relationship-rail";
 import { agentIndicator } from "./model";
 import { MetaLine, StatusDot, TimeAgo, WorkspaceRow, indicatorColor, useRowStyles } from "./rows";
 import { sidebarNavProps } from "./web";
 
+/** Narrow external store isolating hover highlight updates from the rest of the sidebar tree. */
+export interface RelationshipHoverStore {
+  getSnapshot(): string | null;
+  hover(key: string): void;
+  unhover(key: string): void;
+  clear(): void;
+  subscribe(listener: () => void): () => void;
+}
+
+export function createRelationshipHoverStore(): RelationshipHoverStore {
+  let current: string | null = null;
+  const listeners = new Set<() => void>();
+  const emit = (next: string | null) => {
+    if (next === current) return;
+    current = next;
+    for (const listener of listeners) listener();
+  };
+  return {
+    getSnapshot: () => current,
+    hover: (key: string) => emit(key),
+    // Guard against adjacent-row ordering where B.onHoverIn fires before A.onHoverOut.
+    unhover: (key: string) => {
+      if (current === key) emit(null);
+    },
+    clear: () => emit(null),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+function isKeyInFamily(family: RelationshipFamily | null, key: string): boolean {
+  if (!family) return false;
+  if (family.parent.key === key) return true;
+  return family.children.some((child) => child.key === key);
+}
+
+function useIsAgentHighlighted(
+  model: AgentRelationships,
+  activeAgentKey: string | null,
+  hoverStore: RelationshipHoverStore,
+  key: string,
+): boolean {
+  const getSnapshot = useCallback(() => {
+    const hovered = hoverStore.getSnapshot();
+    const family = activeFamily(model, hovered) ?? activeFamily(model, activeAgentKey);
+    return isKeyInFamily(family, key);
+  }, [activeAgentKey, hoverStore, key, model]);
+  return useSyncExternalStore(hoverStore.subscribe, getSnapshot, getSnapshot);
+}
+
+function useHighlightedRelatedKey(
+  model: AgentRelationships,
+  activeAgentKey: string | null,
+  hoverStore: RelationshipHoverStore,
+  related: readonly AgentRef[],
+  activeRootKey: string | undefined,
+): string | null {
+  const getSnapshot = useCallback(() => {
+    const hovered = hoverStore.getSnapshot();
+    const family = activeFamily(model, hovered) ?? activeFamily(model, activeAgentKey);
+    if (!family) return null;
+    if (
+      activeRootKey !== undefined &&
+      related.some((item) => item.key === activeRootKey) &&
+      isKeyInFamily(family, activeRootKey)
+    ) {
+      return activeRootKey;
+    }
+    const matched = related.find((item) => isKeyInFamily(family, item.key));
+    return matched ? matched.key : null;
+  }, [activeAgentKey, activeRootKey, hoverStore, model, related]);
+  return useSyncExternalStore(hoverStore.subscribe, getSnapshot, getSnapshot);
+}
+
+/** Subscribes solely to hover changes to drive RelationshipRail highlight without re-rendering GroupsList. */
+export function LiveRelationshipRail({
+  rails,
+  laneCount,
+  model,
+  activeAgentKey,
+  hoverStore,
+  theme,
+}: {
+  rails: readonly RailSegment[];
+  laneCount: number;
+  model: AgentRelationships;
+  activeAgentKey: string | null;
+  hoverStore: RelationshipHoverStore;
+  theme: PluginSidebarViewProps["theme"];
+}) {
+  const hoveredKey = useSyncExternalStore(hoverStore.subscribe, hoverStore.getSnapshot, hoverStore.getSnapshot);
+  const family = useMemo(
+    () => activeFamily(model, hoveredKey) ?? activeFamily(model, activeAgentKey),
+    [activeAgentKey, hoveredKey, model],
+  );
+  return (
+    <RelationshipRail
+      rails={rails}
+      laneCount={laneCount}
+      activeParentKey={family?.parent.key ?? null}
+      theme={theme}
+    />
+  );
+}
+
 export interface RelationshipActions {
   view: PluginSidebarViewProps;
   model: AgentRelationships;
-  highlighted: ReadonlySet<string>;
+  activeAgentKey: string | null;
+  hoverStore: RelationshipHoverStore;
   open(agent: AgentRef): void;
-  hover(key: string | null): void;
   register(key: string, node: View | null): void;
   refresh(): void;
   refreshSync(): void;
@@ -306,7 +422,9 @@ function AgentRowContent({
   const meta = branch !== null || labels.length > 0;
   const showDiff = look.trailing === "diff" && ((workspace?.additions ?? 0) > 0 || (workspace?.deletions ?? 0) > 0);
   const showTimestamp = look.trailing === "timestamp" && !!workspace?.enteredAt;
-  const lineColor = sidebar.highlighted.has(agent.key) ? theme.colors.accent : theme.colors.border;
+  const highlighted = useIsAgentHighlighted(model, sidebar.activeAgentKey, sidebar.hoverStore, agent.key);
+  useEffect(() => () => sidebar.hoverStore.unhover(agent.key), [agent.key, sidebar.hoverStore]);
+  const lineColor = highlighted ? theme.colors.accent : theme.colors.border;
   const agentKeys = useMemo(() => [agent.key], [agent.key]);
   const openLabel = statusLabel
     ? t("workspace.openWithStatus", { name: title, status: statusLabel })
@@ -319,7 +437,7 @@ function AgentRowContent({
           styles.rounded,
           active
             ? styles.selected
-            : sidebar.highlighted.has(agent.key)
+            : highlighted
               ? { backgroundColor: theme.colors.surface1 }
               : null,
           {
@@ -347,11 +465,11 @@ function AgentRowContent({
           onPress={() => sidebar.open(agent)}
           onHoverIn={() => {
             setHovered(true);
-            sidebar.hover(agent.key);
+            sidebar.hoverStore.hover(agent.key);
           }}
           onHoverOut={() => {
             setHovered(false);
-            sidebar.hover(null);
+            sidebar.hoverStore.unhover(agent.key);
           }}
           style={{
             flex: 1,
@@ -448,6 +566,84 @@ function AgentRow({
   );
 }
 
+function RelatedWorkspaceRow({
+  reference,
+  indent,
+  rowIndex,
+  related,
+  singleRoot,
+  activeRootKey,
+  sidebar,
+  onMenu,
+}: {
+  reference: WorkspaceRef;
+  indent: number;
+  rowIndex?: number;
+  related: readonly AgentRef[];
+  singleRoot: boolean;
+  activeRootKey: string | undefined;
+  sidebar: RelationshipActions;
+  onMenu: (ref: WorkspaceRef) => void;
+}) {
+  const { model, view } = sidebar;
+  const highlightedKey = useHighlightedRelatedKey(
+    model,
+    sidebar.activeAgentKey,
+    sidebar.hoverStore,
+    related,
+    activeRootKey,
+  );
+  const relatedKeys = useMemo(() => related.map((item) => item.key), [related]);
+  const relatedKeysRef = useRef<readonly string[]>(relatedKeys);
+  useEffect(() => {
+    const prev = relatedKeysRef.current;
+    relatedKeysRef.current = relatedKeys;
+    const nextSet = new Set(relatedKeys);
+    for (const key of prev) {
+      if (!nextSet.has(key)) sidebar.hoverStore.unhover(key);
+    }
+  }, [relatedKeys, sidebar.hoverStore]);
+  useEffect(
+    () => () => {
+      for (const key of relatedKeysRef.current) sidebar.hoverStore.unhover(key);
+    },
+    [sidebar.hoverStore],
+  );
+
+  const primary =
+    (highlightedKey !== null ? related.find((item) => item.key === highlightedKey) : undefined) ??
+    related.find((item) => item.key === activeRootKey) ??
+    related[0]!;
+  const count = model.children.get(primary.key)?.length ?? 0;
+  const highlighted = highlightedKey !== null;
+
+  return (
+    <RelationAnchor agentKeys={relatedKeys} rowIndex={rowIndex} sidebar={sidebar}>
+      <WorkspaceRow
+        reference={reference}
+        indent={indent}
+        view={view}
+        onMenu={onMenu}
+        relation={{
+          key: primary.key,
+          highlighted,
+          open: singleRoot ? () => sidebar.open(primary) : () => view.navigation.openWorkspace(reference),
+          onHover: (hover) => (hover ? sidebar.hoverStore.hover(primary.key) : sidebar.hoverStore.unhover(primary.key)),
+          trailing:
+            count > 0 ? (
+              <ChildBadge
+                count={count}
+                familyHex={familyColor(primary.key)}
+                highlighted={highlighted}
+                theme={view.theme}
+              />
+            ) : null,
+        }}
+      />
+    </RelationAnchor>
+  );
+}
+
 export function RelationshipWorkspace({
   reference,
   indent,
@@ -471,39 +667,18 @@ export function RelationshipWorkspace({
   const activeRootKey = view.active.agent
     ? model.rootOf.get(view.active.agent.key)?.key ?? view.active.agent.key
     : undefined;
-  const primary =
-    related.find((item) => item.key === activeRootKey && sidebar.highlighted.has(item.key)) ??
-    related.find((item) => sidebar.highlighted.has(item.key)) ??
-    related.find((item) => item.key === activeRootKey) ??
-    related[0]!;
-  const relatedKeys = related.map((item) => item.key);
-  const count = model.children.get(primary.key)?.length ?? 0;
-  const highlighted = sidebar.highlighted.has(primary.key);
 
   return (
-    <RelationAnchor agentKeys={relatedKeys} rowIndex={rowIndex} sidebar={sidebar}>
-      <WorkspaceRow
-        reference={reference}
-        indent={indent}
-        view={view}
-        onMenu={onMenu}
-        relation={{
-          key: primary.key,
-          highlighted,
-          open: singleRoot ? () => sidebar.open(primary) : () => view.navigation.openWorkspace(reference),
-          onHover: (hover) => sidebar.hover(hover ? primary.key : null),
-          trailing:
-            count > 0 ? (
-              <ChildBadge
-                count={count}
-                familyHex={familyColor(primary.key)}
-                highlighted={highlighted}
-                theme={view.theme}
-              />
-            ) : null,
-        }}
-      />
-    </RelationAnchor>
+    <RelatedWorkspaceRow
+      reference={reference}
+      indent={indent}
+      rowIndex={rowIndex}
+      related={related}
+      singleRoot={singleRoot}
+      activeRootKey={activeRootKey}
+      sidebar={sidebar}
+      onMenu={onMenu}
+    />
   );
 }
 
