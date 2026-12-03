@@ -1,12 +1,20 @@
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const { test } = require("node:test");
 const React = require("react");
 const { act, create } = require("react-test-renderer");
 const reactQuery = require("@tanstack/react-query");
 const { QueryClient, QueryClientProvider } = reactQuery;
-const { createLoader, noopDrag } = require("./helpers/loader.cjs");
+const { createLoader, noopDrag, plain } = require("./helpers/loader.cjs");
 
-const { createProjectIconReader, renderableIcon } = createLoader()("server/project-icon.ts");
+const loadServer = createLoader();
+const { createDaemonConnection } = loadServer("server/daemon.ts");
+const { createProjectIconReader, renderableIcon } = loadServer("server/project-icon.ts");
+
+function iconReader(create) {
+  const connection = createDaemonConnection(async () => ({ connect: async () => {}, ...await create() }));
+  return { ...createProjectIconReader(connection), close: connection.close };
+}
 const raster = { mimeType: "image/png", data: "aWNvbg==" };
 const uri = "data:image/png;base64,aWNvbg==";
 
@@ -14,11 +22,12 @@ test("new icon queries refresh the daemon snapshot after a project icon changes"
   let stored = null;
   let snapshot = null;
   let refreshed = 0;
-  const reader = createProjectIconReader(async () => ({
+  const reader = iconReader(async () => ({
     getLastServerInfoMessage: () => ({ serverId: "host" }),
     listProjects: async () => {
       refreshed++;
       snapshot = stored;
+      return { projects: [] };
     },
     getProjectIcon: async () => ({ icon: snapshot }),
     close: async () => {},
@@ -38,12 +47,13 @@ test("the icon reader shares its host connection and closes it on teardown", asy
   let closed = 0;
   let refreshed = 0;
   const ids = [];
-  const reader = createProjectIconReader(async () => {
+  const reader = iconReader(async () => {
     connections++;
     return {
       getLastServerInfoMessage: () => ({ serverId: "host-a" }),
       listProjects: async () => {
         refreshed++;
+        return { projects: [] };
       },
       getProjectIcon: async (id) => {
         ids.push(id);
@@ -63,12 +73,12 @@ test("the icon reader shares its host connection and closes it on teardown", asy
   assert.deepEqual(ids, ["one", "two"]);
   await reader.close();
   assert.equal(closed, 1);
-  assert.equal((await reader.read({ hostId: "host-a", projectId: "one" })).icon, null);
+  await assert.rejects(reader.read({ hostId: "host-a", projectId: "one" }), /closed/);
 });
 
 test("another host's project ID is never queried on the local daemon", async () => {
   let reads = 0;
-  const reader = createProjectIconReader(async () => ({
+  const reader = iconReader(async () => ({
     getLastServerInfoMessage: () => ({ serverId: "host-a" }),
     listProjects: async () => assert.fail("another host must not refresh local projects"),
     getProjectIcon: async () => {
@@ -82,45 +92,50 @@ test("another host's project ID is never queried on the local daemon", async () 
   await reader.close();
 });
 
-test("a failed connection is released and a later request can reconnect", async () => {
+test("a disconnected icon client is replaced on the next read", async () => {
   let connections = 0;
   let closed = 0;
-  const reader = createProjectIconReader(async () => {
+  const reader = iconReader(async () => {
     const failed = ++connections === 1;
     return {
       getLastServerInfoMessage: () => ({ serverId: "host" }),
-      listProjects: async () => {},
-      getProjectIcon: async () => ({ icon: failed ? null : raster, error: failed ? "unavailable" : null }),
+      listProjects: async () => ({ projects: [] }),
+      getProjectIcon: async () => {
+        if (failed) throw Object.assign(new Error("Connection lost"), { code: "DAEMON_CONNECTION_LOST" });
+        return { icon: raster };
+      },
       close: async () => closed++,
     };
   });
-  await assert.rejects(reader.read({ hostId: "host", projectId: "one" }), /unavailable/);
+  await assert.rejects(reader.read({ hostId: "host", projectId: "one" }), /Connection lost/);
   assert.equal(closed, 1);
   assert.equal((await reader.read({ hostId: "host", projectId: "one" })).icon.uri, uri);
   assert.equal(connections, 2);
   await reader.close();
 });
 
-test("a snapshot refresh failure releases the connection and retries on the next query", async () => {
+test("a rejected snapshot refresh can be retried on the same connection", async () => {
   let connections = 0;
   let closed = 0;
-  const reader = createProjectIconReader(async () => {
-    const failed = ++connections === 1;
+  let refreshes = 0;
+  const reader = iconReader(async () => {
+    connections++;
     return {
       getLastServerInfoMessage: () => ({ serverId: "host" }),
       listProjects: async () => {
-        if (failed) throw new Error("Refresh unavailable");
+        if (++refreshes === 1) throw new Error("Refresh unavailable");
+        return { projects: [] };
       },
       getProjectIcon: async () => ({ icon: raster }),
       close: async () => closed++,
     };
   });
   await assert.rejects(reader.read({ hostId: "host", projectId: "one" }), /Refresh unavailable/);
-  assert.equal(closed, 1);
+  assert.equal(closed, 0);
   assert.equal((await reader.read({ hostId: "host", projectId: "one" })).icon.uri, uri);
-  assert.equal(connections, 2);
+  assert.equal(connections, 1);
   await reader.close();
-  assert.equal(closed, 2);
+  assert.equal(closed, 1);
 });
 
 test("teardown during a snapshot refresh prevents a later icon read", async () => {
@@ -133,7 +148,7 @@ test("teardown during a snapshot refresh prevents a later icon read", async () =
     finishRefresh = resolve;
   });
   let reads = 0;
-  const reader = createProjectIconReader(async () => ({
+  const reader = iconReader(async () => ({
     getLastServerInfoMessage: () => ({ serverId: "host" }),
     listProjects: () => {
       beginRefresh();
@@ -145,11 +160,11 @@ test("teardown during a snapshot refresh prevents a later icon read", async () =
     },
     close: async () => {},
   }));
-  const pending = reader.read({ hostId: "host", projectId: "one" });
+  const pending = assert.rejects(reader.read({ hostId: "host", projectId: "one" }), /closed/);
   await started;
   await reader.close();
-  finishRefresh();
-  assert.equal((await pending).icon, null);
+  finishRefresh({ projects: [] });
+  await pending;
   assert.equal(reads, 0);
 });
 
@@ -176,7 +191,9 @@ async function mountIcon(t, options = {}) {
   let revision = "revision-one";
   let calls = 0;
   let result = options.result ?? { icon: { kind: "image", uri } };
-  const read = async () => {
+  const inputs = [];
+  const read = async (input) => {
+    inputs.push(plain(input));
     calls++;
     if (options.error) throw new Error("Host unavailable");
     return result;
@@ -217,6 +234,7 @@ async function mountIcon(t, options = {}) {
     client,
     DecorIcon,
     calls: () => calls,
+    inputs,
     async update(patch, nextRevision = revision, nextResult = result) {
       props = { ...props, ...patch };
       revision = nextRevision;
@@ -252,6 +270,10 @@ test("icon revision changes fetch new images while ordinary renders use the cach
   assert.equal(icon.calls(), 1);
   await icon.update({}, "revision-two", { icon: { kind: "image", uri: "data:image/png;base64,bmV3" } });
   assert.equal(icon.calls(), 2);
+  assert.deepEqual(icon.inputs, [
+    { hostId: "host", projectId: "one", revision: "revision-one" },
+    { hostId: "host", projectId: "one", revision: "revision-two" },
+  ]);
   assert.equal(icon.renderer.root.findByType("Image").props.source.uri, "data:image/png;base64,bmV3");
 });
 
@@ -313,4 +335,215 @@ test("project rows honor the icon visibility setting and keep overrides visible"
   override = "lucide:Rocket";
   await act(() => renderer.update(render()));
   assert.equal(renderer.root.findByType(ProjectIcon).props.icon, override);
+});
+
+
+test("a business error on one icon leaves an overlapping icon read connected", async () => {
+  let closed = 0;
+  let resolveOther;
+  const other = new Promise((resolve) => { resolveOther = resolve; });
+  const reader = iconReader(async () => ({
+    getLastServerInfoMessage: () => ({ serverId: "host" }),
+    listProjects: async () => ({ projects: [{ projectId: "one" }, { projectId: "two" }] }),
+    getProjectIcon: async (id) => id === "one" ? { icon: null, error: "Project not found" } : other,
+    close: async () => {
+      closed++;
+      resolveOther({ icon: null, error: "Connection closed" });
+    },
+  }));
+  try {
+    const results = Promise.allSettled(["one", "two"].map((projectId) => reader.read({ hostId: "host", projectId })));
+    // Let the rejected RPC settle before responding to the other request.
+    await new Promise(setImmediate);
+    resolveOther({ icon: raster });
+    const [failed, succeeded] = await results;
+    assert.match(failed.reason.message, /Project not found/);
+    assert.equal(succeeded.value?.icon.uri, uri);
+    assert.equal(closed, 0);
+  } finally {
+    await reader.close();
+  }
+});
+
+const MAX_ICON_BYTES = 512 * 1024;
+
+test("raster icon size is inclusive and invalid base64 is rejected", () => {
+  for (const size of [MAX_ICON_BYTES - 1, MAX_ICON_BYTES, MAX_ICON_BYTES + 1]) {
+    const data = Buffer.alloc(size).toString("base64");
+    const icon = renderableIcon({ mimeType: "image/webp", data });
+    if (size <= MAX_ICON_BYTES) assert.equal(icon?.uri, `data:image/webp;base64,${data}`);
+    else assert.equal(icon, null);
+  }
+  for (const data of ["", "a", "aA", "ab=c", "ab?=", "ab==", "aWN=", "aA==\n", "____", "===="]) {
+    assert.equal(renderableIcon({ mimeType: "image/png", data }), null, JSON.stringify(data));
+  }
+});
+
+test("oversized SVG is rejected before decoding and malformed UTF-8 is rejected", () => {
+  let decodes = 0;
+  const { renderableIcon: render } = createLoader({}, {
+    Buffer: { from(...args) { decodes++; return Buffer.from(...args); } },
+  })("server/project-icon.ts");
+  const oversized = Buffer.alloc(MAX_ICON_BYTES + 1).toString("base64");
+  assert.equal(render({ mimeType: "image/svg+xml", data: oversized }), null);
+  assert.equal(decodes, 0);
+  const data = Buffer.concat([Buffer.from("<svg><title>"), Buffer.from([0xff]), Buffer.from("</title></svg>")]);
+  assert.equal(render({ mimeType: "image/svg+xml", data: data.toString("base64") }), null);
+});
+
+test("project icon RPC limits SVG and raster output and accepts nullable or omitted revisions", () => {
+  const { projectIconRpc } = createLoader()("shared/rpc.ts");
+  const input = { hostId: "host", projectId: "one" };
+  for (const revision of [null, undefined, "rev"]) {
+    assert.equal(projectIconRpc.input.safeParse({ ...input, revision }).success, true);
+  }
+  assert.equal(projectIconRpc.input.safeParse({ ...input, revision: 1 }).success, false);
+  assert.equal(projectIconRpc.output.safeParse({ icon: { kind: "svg", svg: "x".repeat(64 * 1024 + 1) } }).success, false);
+  const maxRaster = `data:image/jpeg;base64,${Buffer.alloc(MAX_ICON_BYTES).toString("base64")}`;
+  assert.equal(projectIconRpc.output.safeParse({ icon: { kind: "image", uri: maxRaster } }).success, true);
+  assert.equal(projectIconRpc.output.safeParse({ icon: { kind: "image", uri: maxRaster + "A" } }).success, false);
+});
+
+function iconProject(projectId, icon, customRevision) {
+  const source = customRevision ? "custom" : "automatic";
+  const revision = icon ? `${source}:${createHash("sha256")
+    .update(icon.mimeType).update("\0").update(icon.data).digest("hex")}` : `${source}:none:${customRevision ?? "v1"}`;
+  return { projectId, projectIconRevision: revision, projectCustomIconRevision: customRevision ?? null };
+}
+
+test("32 revisioned reads and a staggered read share one snapshot refresh", async () => {
+  let refreshes = 0;
+  const project = iconProject("one", raster);
+  const reader = iconReader(async () => ({
+    getLastServerInfoMessage: () => ({ serverId: "host" }),
+    listProjects: async () => { refreshes++; return { projects: [project] }; },
+    getProjectIcon: async () => ({ icon: raster }),
+    close: async () => {},
+  }));
+  const read = () => reader.read({ hostId: "host", projectId: "one", revision: project.projectIconRevision });
+  try {
+    const results = await Promise.all(Array.from({ length: 32 }, read));
+    assert.ok(results.every(({ icon }) => icon?.uri === uri));
+    assert.equal((await read()).icon.uri, uri);
+    assert.equal(refreshes, 1);
+  } finally {
+    await reader.close();
+  }
+});
+
+test("a newer revision does not reuse old in-flight bytes or cause duplicate refreshes", async () => {
+  const updated = { ...raster, data: "bmV3" };
+  let releaseRefresh;
+  let startRefresh;
+  const started = new Promise((resolve) => { startRefresh = resolve; });
+  const blocked = new Promise((resolve) => { releaseRefresh = resolve; });
+  let current = raster;
+  let snap;
+  let refreshes = 0;
+  const reader = iconReader(async () => ({
+    getLastServerInfoMessage: () => ({ serverId: "host" }),
+    listProjects: async () => {
+      const captured = current;
+      if (++refreshes === 1) {
+        startRefresh();
+        await blocked;
+      }
+      snap = captured;
+      return { projects: [iconProject("one", captured)] };
+    },
+    getProjectIcon: async () => ({ icon: snap }),
+    close: async () => {},
+  }));
+  const read = (icon) => reader.read({ hostId: "host", projectId: "one", revision: iconProject("one", icon).projectIconRevision });
+  try {
+    const older = Promise.allSettled([read(raster)]);
+    await started;
+    current = updated;
+    const newer = Promise.all(Array.from({ length: 32 }, () => read(updated)));
+    await new Promise(setImmediate);
+    releaseRefresh();
+    assert.ok((await newer).every(({ icon }) => icon?.uri === "data:image/png;base64,bmV3"));
+    const [old] = await older;
+    if (old.status === "fulfilled") assert.equal(old.value.icon.uri, uri);
+    else assert.match(old.reason.message, /revision/i);
+    assert.equal(refreshes, 2);
+  } finally {
+    releaseRefresh();
+    await reader.close();
+  }
+});
+
+test("a matching custom revision cannot be cached with bytes from a different snapshot", async () => {
+  const project = iconProject("one", raster, "custom-id");
+  let icon = null;
+  const reader = iconReader(async () => ({
+    getLastServerInfoMessage: () => ({ serverId: "host" }),
+    listProjects: async () => ({ projects: [project] }),
+    getProjectIcon: async () => ({ icon }),
+    close: async () => {},
+  }));
+  const read = () => reader.read({ hostId: "host", projectId: "one", revision: "custom-id" });
+  try {
+    await assert.rejects(read(), /revision/i);
+    icon = { ...raster, data: "b2xk" };
+    await assert.rejects(read(), /revision/i);
+    icon = raster;
+    assert.equal((await read()).icon.uri, uri);
+  } finally {
+    await reader.close();
+  }
+});
+
+test("older daemons can serve icons using only the custom revision", async (t) => {
+  const reader = iconReader(async () => ({
+    getLastServerInfoMessage: () => ({ serverId: "host" }),
+    listProjects: async () => ({ projects: [{ projectId: "one", projectCustomIconRevision: "custom-id" }] }),
+    getProjectIcon: async () => ({ icon: raster }),
+    close: async () => {},
+  }));
+  t.after(reader.close);
+  const input = { hostId: "host", projectId: "one", revision: "custom-id" };
+  assert.equal((await reader.read(input)).icon.uri, uri);
+  await assert.rejects(reader.read({ ...input, revision: "stale-custom-id" }), /revision/i);
+});
+
+test("staggered legacy reads reuse a snapshot while the first icon is still in flight", async () => {
+  let refreshes = 0;
+  let releaseIcon;
+  const firstIcon = new Promise((resolve) => { releaseIcon = resolve; });
+  const reader = iconReader(async () => ({
+    getLastServerInfoMessage: () => ({ serverId: "host" }),
+    listProjects: async () => { refreshes++; return { projects: [] }; },
+    getProjectIcon: (id) => id === "one" ? firstIcon : Promise.resolve({ icon: raster }),
+    close: async () => {},
+  }));
+  try {
+    const first = reader.read({ hostId: "host", projectId: "one" });
+    await new Promise(setImmediate);
+    assert.equal((await reader.read({ hostId: "host", projectId: "two", revision: null })).icon.uri, uri);
+    releaseIcon({ icon: raster });
+    assert.equal((await first).icon.uri, uri);
+    assert.equal(refreshes, 1);
+    await reader.read({ hostId: "host", projectId: "one" });
+    assert.equal(refreshes, 2);
+  } finally {
+    releaseIcon({ icon: raster });
+    await reader.close();
+  }
+});
+
+test("SVG size is inclusive and above the renderer's byte budget never decodes", () => {
+  let decodes = 0;
+  const { renderableIcon: render } = createLoader({}, {
+    Buffer: { from(...args) { decodes++; return Buffer.from(...args); } },
+  })("server/project-icon.ts");
+  const limit = 64 * 1024;
+  const svgAt = (size) => `<svg><desc>${"a".repeat(size - 24)}</desc></svg>`;
+  for (const size of [limit - 1, limit, limit + 1]) {
+    const svg = svgAt(size);
+    assert.equal(Buffer.byteLength(svg), size);
+    const result = render({ mimeType: "image/svg+xml", data: Buffer.from(svg).toString("base64") });
+    assert.equal(result?.svg, size <= limit ? svg : undefined);
+  }
+  assert.equal(decodes, 2);
 });
