@@ -1,5 +1,5 @@
 import type { AgentRef, PluginSidebarViewProps } from "@getpaseo/plugin/client";
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Platform, View, type ScrollView } from "react-native";
 import type { RelationshipFamily } from "./relationship-model";
 
@@ -161,9 +161,11 @@ function supportsSyncRect(
   return typeof node?.getBoundingClientRect === "function";
 }
 
+type SyncRect = { top: number; height: number; width?: number };
+
 function readSyncRect(
-  node: MeasurableNode & { getBoundingClientRect: () => { top: number; height: number; width?: number } },
-): { top: number; height: number; width?: number } | null {
+  node: MeasurableNode & { getBoundingClientRect: () => SyncRect },
+): SyncRect | null {
   try {
     return node.getBoundingClientRect() ?? null;
   } catch {
@@ -171,13 +173,15 @@ function readSyncRect(
   }
 }
 
-function measureRelativeSync(node: MeasurableNode, container: MeasurableNode): Anchor | null {
-  if (!supportsSyncRect(node) || !supportsSyncRect(container)) return null;
-  const childRect = readSyncRect(node);
-  const hostRect = readSyncRect(container);
+function anchorFromRects(childRect: SyncRect | null, hostRect: SyncRect | null): Anchor | null {
   if (isRectHidden(childRect) || isRectHidden(hostRect) || !childRect || !hostRect) return null;
   const top = childRect.top - hostRect.top;
   return { center: top + childRect.height / 2, top, bottom: top + childRect.height };
+}
+
+function measureRelativeSync(node: MeasurableNode, container: MeasurableNode): Anchor | null {
+  if (!supportsSyncRect(node) || !supportsSyncRect(container)) return null;
+  return anchorFromRects(readSyncRect(node), readSyncRect(container));
 }
 
 /**
@@ -480,7 +484,7 @@ export function useRelationshipRail(
       for (const child of family.children) keys.add(child.key);
     }
 
-    const registered: [string, MeasurableNode][] = [];
+    const registered: [string, MeasurableNode & { getBoundingClientRect: () => SyncRect }][] = [];
     for (const key of keys) {
       const node = nodes.current.get(key) as MeasurableNode | undefined;
       if (!node) continue;
@@ -489,9 +493,16 @@ export function useRelationshipRail(
     }
     if (!registered.length && hasVisibleFamilyRef.current !== false) return false;
 
+    // Reuse the single `hostRect` read above and deduplicate shared multi-root DOM nodes so
+    // a batch of N anchors reads `container.getBoundingClientRect()` exactly once.
+    const byNode = new Map<MeasurableNode, Anchor | null>();
     const byKey = new Map<string, Anchor>();
     for (const [key, node] of registered) {
-      const anchor = measureRelativeSync(node, container);
+      let anchor = byNode.get(node);
+      if (anchor === undefined) {
+        anchor = anchorFromRects(readSyncRect(node), hostRect);
+        byNode.set(node, anchor);
+      }
       if (anchor) byKey.set(key, anchor);
     }
 
@@ -545,33 +556,48 @@ export function useRelationshipRail(
       } else if (contentHiddenRef.current) {
         return;
       }
-      // Measure every referenced row anchor once per batched frame.
+      // Measure every distinct referenced row node once per batched frame (deduplicating
+      // multi-root workspaces where several agent keys share the same View node).
       const keys = new Set<string>();
       for (const family of activeFamilies) {
         keys.add(family.parent.key);
         for (const child of family.children) keys.add(child.key);
       }
-      const keyList = [...keys];
+      const uniqueNodes: MeasurableNode[] = [];
+      const nodeToIndex = new Map<MeasurableNode, number>();
+      const keyToIndex: [string, number][] = [];
+      for (const key of keys) {
+        const node = nodes.current.get(key) as MeasurableNode | undefined;
+        if (!node) continue;
+        let idx = nodeToIndex.get(node);
+        if (idx === undefined) {
+          idx = uniqueNodes.length;
+          nodeToIndex.set(node, idx);
+          uniqueNodes.push(node);
+        }
+        keyToIndex.push([key, idx]);
+      }
       const hostWindowPromise =
         typeof container.measureInWindow === "function" ? measureInWindowOf(container) : Promise.resolve(null);
-      void Promise.all([hostWindowPromise, ...keyList.map((key) => measure(key))]).then(
-        ([hostWindowRect, ...anchors]) => {
-          if (!mounted.current || request.current !== revision || contentHiddenRef.current) return;
-          const currentContainer = content.current as MeasurableNode | null;
-          if (!currentContainer) return;
-          if (supportsSyncRect(currentContainer) && isRectHidden(readSyncRect(currentContainer))) {
-            contentHiddenRef.current = true;
-            return;
-          }
-          if (hostWindowRect && isRectHidden(hostWindowRect)) return;
-          const byKey = new Map<string, Anchor>();
-          keyList.forEach((key, index) => {
-            const anchor = anchors[index];
-            if (anchor) byKey.set(key, anchor);
-          });
-          commitLayout(buildRailLayout(activeFamilies, byKey), activeCacheKey, true);
-        },
-      );
+      void Promise.all([
+        hostWindowPromise,
+        ...uniqueNodes.map((node) => measureRelative(node, container)),
+      ]).then(([hostWindowRect, ...anchors]) => {
+        if (!mounted.current || request.current !== revision || contentHiddenRef.current) return;
+        const currentContainer = content.current as MeasurableNode | null;
+        if (!currentContainer) return;
+        if (supportsSyncRect(currentContainer) && isRectHidden(readSyncRect(currentContainer))) {
+          contentHiddenRef.current = true;
+          return;
+        }
+        if (hostWindowRect && isRectHidden(hostWindowRect)) return;
+        const byKey = new Map<string, Anchor>();
+        for (const [key, idx] of keyToIndex) {
+          const anchor = anchors[idx];
+          if (anchor) byKey.set(key, anchor);
+        }
+        commitLayout(buildRailLayout(activeFamilies, byKey), activeCacheKey, true);
+      });
     });
   }, [commitLayout, content, measure, scroll]);
 
@@ -616,6 +642,10 @@ export function useRelationshipRail(
     viewportHeightRef.current = height;
   }, []);
 
+  const refreshSync = useCallback(() => {
+    if (!measureSyncNow()) refresh();
+  }, [measureSyncNow, refresh]);
+
   const onContentLayout = useCallback((width: number, height: number) => {
     if (width <= 0 || height <= 0) {
       contentHiddenRef.current = true;
@@ -629,14 +659,15 @@ export function useRelationshipRail(
       return;
     }
     contentHiddenRef.current = false;
-    if (!measureSyncNow()) refresh();
-  }, [measureSyncNow, refresh]);
+    refreshSync();
+  }, [refreshSync]);
 
   const gutterExtra = effectiveLaneCount > 0 ? effectiveLaneCount * LANE_STEP : 0;
 
   return {
     register,
     refresh,
+    refreshSync,
     revealAgent,
     onScroll,
     onViewportHeight,
@@ -686,18 +717,27 @@ function railStyleTokens(baseHex: string, tone: RailTone) {
   };
 }
 
+type CrossingBox = { key: string; x: number; y: number; width: number; height: number };
+
+interface RailRenderPlan {
+  readonly rail: RailSegment;
+  readonly tone: RailTone;
+  readonly horizontalCrossings: readonly CrossingBox[];
+  readonly verticalCrossings: readonly CrossingBox[];
+}
+
 function RailItem({
   rail,
-  allRails,
   tone,
-  activeParentKey,
+  horizontalCrossings,
+  verticalCrossings,
   elbowEndX,
   theme,
 }: {
   rail: RailSegment;
-  allRails: readonly RailSegment[];
   tone: RailTone;
-  activeParentKey: string | null;
+  horizontalCrossings: readonly CrossingBox[];
+  verticalCrossings: readonly CrossingBox[];
   elbowEndX: number;
   theme: PluginSidebarViewProps["theme"];
 }) {
@@ -729,49 +769,6 @@ function RailItem({
   const trunkTop = top + radius;
   const trunkBottom = bottom - radius;
   const trunkHeight = Math.max(0, trunkBottom - trunkTop);
-
-  // Horizontal bridge halos: only for strict interior crossings so 3-level chains (A -> B -> C)
-  // sharing a relay row never erase the other family's endpoint corner on B.
-  const horizontalCrossings: { key: string; x: number; y: number; width: number; height: number }[] = [];
-  for (const arm of arms) {
-    for (const other of allRails) {
-      if (other.parentKey === rail.parentKey || other.lane <= rail.lane) continue;
-      // If the crossed inner rail is the active highlighted rail, let the active rail ride on top.
-      if (activeParentKey && other.parentKey === activeParentKey) continue;
-      if (arm.y > other.top + EPSILON && arm.y < other.bottom - EPSILON) {
-        const otherX = RAIL_BASE_X + other.lane * LANE_STEP;
-        const otherStroke = activeParentKey ? 1.25 : 1.5;
-        horizontalCrossings.push({
-          key: `hbridge:${arm.key}:${other.parentKey}`,
-          x: otherX - CROSSING_HALO_PAD,
-          y: arm.y - stroke / 2 - CROSSING_HALO_PAD,
-          width: otherStroke + CROSSING_HALO_PAD * 2,
-          height: stroke + CROSSING_HALO_PAD * 2,
-        });
-      }
-    }
-  }
-
-  // Vertical bridge halos: when THIS rail is active on an inner lane and its vertical trunk
-  // strictly crosses a dimmed outer rail's horizontal arm, paint a crisp `surface0` vertical gap.
-  const verticalCrossings: { key: string; x: number; y: number; width: number; height: number }[] = [];
-  if (tone === "active") {
-    for (const other of allRails) {
-      if (other.parentKey === rail.parentKey || other.lane >= rail.lane) continue;
-      const otherArmYs = [other.parent, ...other.children.map((child) => child.y)];
-      for (const armY of otherArmYs) {
-        if (armY > top + EPSILON && armY < bottom - EPSILON) {
-          verticalCrossings.push({
-            key: `vbridge:${other.parentKey}:${armY}`,
-            x: x - CROSSING_HALO_PAD,
-            y: armY - 1.25 / 2 - CROSSING_HALO_PAD,
-            width: stroke + CROSSING_HALO_PAD * 2,
-            height: 1.25 + CROSSING_HALO_PAD * 2,
-          });
-        }
-      }
-    }
-  }
 
   return (
     <>
@@ -940,16 +937,77 @@ export function RelationshipRail({
   activeParentKey?: string | null;
   theme: PluginSidebarViewProps["theme"];
 }) {
-  if (!rails.length) return null;
+  // Memoize ordering and crossing bridge topology so theme/parent re-renders avoid O(R^2) scans.
+  const plan = useMemo<readonly RailRenderPlan[]>(() => {
+    if (!rails.length) return [];
+    // Draw inner (larger lane) non-active rails first so outer arms bridge cleanly over inner
+    // trunks, and always draw the active/hovered family last on top.
+    const inactive = rails
+      .filter((item) => item.parentKey !== activeParentKey)
+      .sort((a, b) => b.lane - a.lane || a.parentKey.localeCompare(b.parentKey));
+    const active = activeParentKey ? rails.filter((item) => item.parentKey === activeParentKey) : [];
+    const ordered = [...inactive, ...active];
+
+    return ordered.map((rail) => {
+      const tone: RailTone =
+        activeParentKey === null ? "default" : rail.parentKey === activeParentKey ? "active" : "dimmed";
+      const stroke = tone === "active" ? 2 : tone === "dimmed" ? 1.25 : 1.5;
+      const x = RAIL_BASE_X + rail.lane * LANE_STEP;
+      const arms = [
+        { key: `parent:${rail.parentKey}`, y: rail.parent },
+        ...rail.children.map((child) => ({ key: `child:${child.key}`, y: child.y })),
+      ];
+
+      // Horizontal bridge halos: only for strict interior crossings so 3-level chains (A -> B -> C)
+      // sharing a relay row never erase the other family's endpoint corner on B.
+      const horizontalCrossings: CrossingBox[] = [];
+      for (const arm of arms) {
+        for (const other of rails) {
+          if (other.parentKey === rail.parentKey || other.lane <= rail.lane) continue;
+          // If the crossed inner rail is the active highlighted rail, let the active rail ride on top.
+          if (activeParentKey && other.parentKey === activeParentKey) continue;
+          if (arm.y > other.top + EPSILON && arm.y < other.bottom - EPSILON) {
+            const otherX = RAIL_BASE_X + other.lane * LANE_STEP;
+            const otherStroke = activeParentKey ? 1.25 : 1.5;
+            horizontalCrossings.push({
+              key: `hbridge:${arm.key}:${other.parentKey}`,
+              x: otherX - CROSSING_HALO_PAD,
+              y: arm.y - stroke / 2 - CROSSING_HALO_PAD,
+              width: otherStroke + CROSSING_HALO_PAD * 2,
+              height: stroke + CROSSING_HALO_PAD * 2,
+            });
+          }
+        }
+      }
+
+      // Vertical bridge halos: when THIS rail is active on an inner lane and its vertical trunk
+      // strictly crosses a dimmed outer rail's horizontal arm, paint a crisp `surface0` vertical gap.
+      const verticalCrossings: CrossingBox[] = [];
+      if (tone === "active") {
+        for (const other of rails) {
+          if (other.parentKey === rail.parentKey || other.lane >= rail.lane) continue;
+          const otherArmYs = [other.parent, ...other.children.map((child) => child.y)];
+          for (const armY of otherArmYs) {
+            if (armY > rail.top + EPSILON && armY < rail.bottom - EPSILON) {
+              verticalCrossings.push({
+                key: `vbridge:${other.parentKey}:${armY}`,
+                x: x - CROSSING_HALO_PAD,
+                y: armY - 1.25 / 2 - CROSSING_HALO_PAD,
+                width: stroke + CROSSING_HALO_PAD * 2,
+                height: 1.25 + CROSSING_HALO_PAD * 2,
+              });
+            }
+          }
+        }
+      }
+
+      return { rail, tone, horizontalCrossings, verticalCrossings };
+    });
+  }, [rails, activeParentKey]);
+
+  if (!plan.length) return null;
   const extra = laneCount * LANE_STEP;
   const elbowEndX = extra + RAIL_ELBOW_INSET;
-  // Draw inner (larger lane) non-active rails first so outer arms bridge cleanly over inner trunks,
-  // and always draw the active/hovered family last on top.
-  const inactive = rails
-    .filter((item) => item.parentKey !== activeParentKey)
-    .sort((a, b) => b.lane - a.lane || a.parentKey.localeCompare(b.parentKey));
-  const active = activeParentKey ? rails.filter((item) => item.parentKey === activeParentKey) : [];
-  const ordered = [...inactive, ...active];
 
   return (
     <View
@@ -958,21 +1016,17 @@ export function RelationshipRail({
       importantForAccessibility="no-hide-descendants"
       style={{ position: "absolute", top: 0, left: 0, bottom: 0, width: elbowEndX + 5 }}
     >
-      {ordered.map((rail) => {
-        const tone: RailTone =
-          activeParentKey === null ? "default" : rail.parentKey === activeParentKey ? "active" : "dimmed";
-        return (
-          <RailItem
-            key={rail.parentKey}
-            rail={rail}
-            allRails={rails}
-            tone={tone}
-            activeParentKey={activeParentKey}
-            elbowEndX={elbowEndX}
-            theme={theme}
-          />
-        );
-      })}
+      {plan.map(({ rail, tone, horizontalCrossings, verticalCrossings }) => (
+        <RailItem
+          key={rail.parentKey}
+          rail={rail}
+          tone={tone}
+          horizontalCrossings={horizontalCrossings}
+          verticalCrossings={verticalCrossings}
+          elbowEndX={elbowEndX}
+          theme={theme}
+        />
+      ))}
     </View>
   );
 }

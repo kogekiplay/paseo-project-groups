@@ -10,15 +10,16 @@ import {
 import type { WorkspaceIndicator } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
+import { useDecorations } from "./decor";
 import { useT } from "./i18n";
 import { useLook } from "./look";
 import { compareWorkspaceTimes } from "./model";
 import { relationshipRows, type AgentRelationships } from "./relationship-model";
 import { familyColor, withAlpha } from "./relationship-rail";
 import { agentIndicator } from "./model";
-import { MetaLine, StatusDot, WorkspaceRow, indicatorColor, useRowStyles } from "./rows";
+import { MetaLine, StatusDot, TimeAgo, WorkspaceRow, indicatorColor, useRowStyles } from "./rows";
 import { sidebarNavProps } from "./web";
 
 export interface RelationshipActions {
@@ -29,12 +30,16 @@ export interface RelationshipActions {
   hover(key: string | null): void;
   register(key: string, node: View | null): void;
   refresh(): void;
+  refreshSync(): void;
 }
 
 function isAgentSelected(sidebar: RelationshipActions, agent: AgentRef, singleWorkspace?: WorkspaceRef): boolean {
   const activeAgent = sidebar.view.active.agent;
-  if (activeAgent && sidebar.model.agents.has(activeAgent.key)) {
-    return activeAgent.key === agent.key;
+  if (activeAgent) {
+    const resolved = sidebar.model.rootOf.get(activeAgent.key);
+    if (resolved && sidebar.model.agents.has(resolved.key)) {
+      return resolved.key === agent.key;
+    }
   }
   return !!singleWorkspace && sidebar.view.active.workspace?.key === singleWorkspace.key;
 }
@@ -83,16 +88,55 @@ function ChildBadge({
 }
 
 function RelationAnchor({
-  agent,
+  agentKeys,
+  rowIndex,
   sidebar,
   children,
 }: {
-  agent: AgentRef;
+  agentKeys: readonly string[];
+  rowIndex?: number;
   sidebar: RelationshipActions;
   children: ReactNode;
 }) {
-  const register = sidebar.register;
-  const ref = useCallback((node: View | null) => register(agent.key, node), [agent.key, register]);
+  const { register, refresh, refreshSync } = sidebar;
+  const nodeRef = useRef<View | null>(null);
+  const latestKeysRef = useRef<readonly string[]>(agentKeys);
+  latestKeysRef.current = agentKeys;
+  const activeKeysRef = useRef<readonly string[]>(agentKeys);
+  const keysSig = agentKeys.join("\0");
+
+  const ref = useCallback(
+    (node: View | null) => {
+      nodeRef.current = node;
+      for (const key of activeKeysRef.current) register(key, node);
+    },
+    [register],
+  );
+
+  // Keep multi-root registrations in sync when a workspace's related root set changes.
+  useLayoutEffect(() => {
+    const prev = activeKeysRef.current;
+    const next = latestKeysRef.current;
+    const nextSet = new Set(next);
+    for (const key of prev) {
+      if (!nextSet.has(key)) register(key, null);
+    }
+    activeKeysRef.current = next;
+    const node = nodeRef.current;
+    if (node) {
+      for (const key of next) register(key, node);
+    }
+  }, [keysSig, register]);
+
+  // Reordering workspaces inside a project preserves container height (so ResizeObserver does not
+  // fire); trigger a synchronous re-measure when this row's index changes.
+  const prevRowIndexRef = useRef<number | undefined>(rowIndex);
+  useLayoutEffect(() => {
+    if (prevRowIndexRef.current === rowIndex) return;
+    prevRowIndexRef.current = rowIndex;
+    refreshSync();
+  }, [rowIndex, refreshSync]);
+
   return (
     <View
       ref={ref}
@@ -100,11 +144,35 @@ function RelationAnchor({
       onLayout={(event) => {
         const rect = event?.nativeEvent?.layout;
         if (rect && (rect.width <= 0 || rect.height <= 0)) return;
-        sidebar.refresh();
+        refresh();
       }}
     >
       {children}
     </View>
+  );
+}
+
+/** Small host badge beside a project name in multi-host mode, matching By project's HostTag. */
+function RelationHostTag({ label, theme }: { label: string; theme: PluginSidebarViewProps["theme"] }) {
+  const look = useLook();
+  return (
+    <Text
+      selectable={false}
+      numberOfLines={1}
+      style={{
+        flexShrink: 0,
+        maxWidth: 96,
+        color: theme.colors.foregroundMuted,
+        fontSize: Math.max(9, look.small - 1),
+        lineHeight: look.smallLine,
+        paddingHorizontal: 5,
+        borderRadius: 4,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+      }}
+    >
+      {label}
+    </Text>
   );
 }
 
@@ -182,6 +250,7 @@ function AgentRowContent({
   guides,
   treeStep,
   treeBase,
+  hostLabel,
 }: {
   agent: AgentRef;
   workspaceRef: WorkspaceRef;
@@ -194,6 +263,7 @@ function AgentRowContent({
   guides: readonly boolean[];
   treeStep: number;
   treeBase: number;
+  hostLabel?: string | null;
 }) {
   const look = useLook();
   const workspace = useWorkspace(workspaceRef, (item) => ({
@@ -204,24 +274,29 @@ function AgentRowContent({
     additions: item.diffStat?.additions ?? 0,
     deletions: item.diffStat?.deletions ?? 0,
     indicator: item.indicator,
+    indicatorLabel: item.indicatorLabel,
+    enteredAt: item.statusEnteredAt,
   }));
   const [hovered, setHovered] = useState(false);
   const { view, model } = sidebar;
   const theme = view.theme;
   const t = useT();
   const styles = useRowStyles(theme);
+  const workspaceColor = useDecorations().get("workspaces", workspaceRef.key).color;
 
   const singleRoot = (model.byWorkspace.get(workspaceRef.key)?.length ?? 0) === 1;
-  // Single-agent workspaces follow the Branch title setting just like By project.
+  // Single-agent workspaces follow the Branch title setting and custom workspace color like By project.
   const title =
     (look.workspaceTitle === "branch" && singleRoot && workspace?.branch ? workspace.branch : null) ??
     agentTitle ??
     workspace?.title ??
     agent.id;
+  const nameColor = singleRoot ? workspaceColor : undefined;
   const active = isAgentSelected(sidebar, agent, singleRoot ? workspaceRef : undefined);
   // A workspace's only agent shows the workspace status, as By project does, which also counts
   // subagents working in that workspace's tabs.
   const status = singleRoot && workspace ? workspace.indicator : agentStatus;
+  const statusLabel = singleRoot ? workspace?.indicatorLabel : null;
   const running = status === "running";
   const indicator = indicatorColor(status, theme);
   // The meta line under the name, by By project's rules: the branch unless the title already is
@@ -230,10 +305,15 @@ function AgentRowContent({
   const labels = look.showLabels && workspace ? workspace.labels : [];
   const meta = branch !== null || labels.length > 0;
   const showDiff = look.trailing === "diff" && ((workspace?.additions ?? 0) > 0 || (workspace?.deletions ?? 0) > 0);
+  const showTimestamp = look.trailing === "timestamp" && !!workspace?.enteredAt;
   const lineColor = sidebar.highlighted.has(agent.key) ? theme.colors.accent : theme.colors.border;
+  const agentKeys = useMemo(() => [agent.key], [agent.key]);
+  const openLabel = statusLabel
+    ? t("workspace.openWithStatus", { name: title, status: statusLabel })
+    : t("workspace.open", { name: title });
 
   return (
-    <RelationAnchor agent={agent} sidebar={sidebar}>
+    <RelationAnchor agentKeys={agentKeys} sidebar={sidebar}>
       <View
         style={[
           styles.rounded,
@@ -263,7 +343,7 @@ function AgentRowContent({
           {...sidebarNavProps({ pgNav: "", pgAgent: agent.key })}
           accessibilityRole="button"
           accessibilityState={{ selected: active }}
-          accessibilityLabel={t("workspace.open", { name: title })}
+          accessibilityLabel={openLabel}
           onPress={() => sidebar.open(agent)}
           onHoverIn={() => {
             setHovered(true);
@@ -291,6 +371,7 @@ function AgentRowContent({
                 numberOfLines={1}
                 style={[
                   styles.workspaceName,
+                  nameColor ? { color: nameColor } : null,
                   active ? { opacity: 1, fontWeight: "600" } : hovered ? { opacity: 1 } : null,
                 ]}
               >
@@ -301,14 +382,17 @@ function AgentRowContent({
                   <Text style={{ color: theme.colors.statusSuccess }}>+{workspace.additions}</Text>{" "}
                   <Text style={{ color: theme.colors.statusDanger }}>−{workspace.deletions}</Text>
                 </Text>
+              ) : showTimestamp && workspace?.enteredAt ? (
+                <TimeAgo iso={workspace.enteredAt} style={[styles.detail, { flexShrink: 0 }]} />
               ) : null}
             </View>
             {workspace?.project ? (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0 }}>
                 <Icon name="Folder" size={Math.max(9, look.small - 1)} color={theme.colors.foregroundMuted} />
-                <Text selectable={false} numberOfLines={2} style={[styles.detail, { flex: 1, minWidth: 0 }]}>
+                <Text selectable={false} numberOfLines={2} style={[styles.detail, { flexShrink: 1, minWidth: 0 }]}>
                   {workspace.project}
                 </Text>
+                {hostLabel ? <RelationHostTag label={hostLabel} theme={theme} /> : null}
               </View>
             ) : null}
             {meta ? <MetaLine hostId={workspaceRef.hostId} branch={branch} labels={labels} theme={theme} /> : null}
@@ -328,6 +412,7 @@ function AgentRow({
   guides,
   treeStep,
   treeBase,
+  hostLabel,
 }: {
   agent: AgentRef;
   indent: number;
@@ -337,6 +422,7 @@ function AgentRow({
   guides: readonly boolean[];
   treeStep: number;
   treeBase: number;
+  hostLabel?: (hostId: string) => string;
 }) {
   const info = useAgent(agent, (item) => ({
     title: item.title,
@@ -357,6 +443,7 @@ function AgentRow({
       guides={guides}
       treeStep={treeStep}
       treeBase={treeBase}
+      hostLabel={hostLabel ? hostLabel(info.workspace.hostId) : null}
     />
   );
 }
@@ -364,11 +451,13 @@ function AgentRow({
 export function RelationshipWorkspace({
   reference,
   indent,
+  rowIndex,
   sidebar,
   onMenu,
 }: {
   reference: WorkspaceRef;
   indent: number;
+  rowIndex?: number;
   sidebar: RelationshipActions;
   onMenu: (ref: WorkspaceRef) => void;
 }) {
@@ -379,27 +468,35 @@ export function RelationshipWorkspace({
     return <WorkspaceRow reference={reference} indent={indent} view={view} onMenu={onMenu} />;
   }
   const singleRoot = agents.length === 1;
-  const agent = related.find((item) => view.active.agent?.key === item.key) ?? related[0];
-  const count = model.children.get(agent.key)?.length ?? 0;
-  const highlighted = sidebar.highlighted.has(agent.key);
+  const activeRootKey = view.active.agent
+    ? model.rootOf.get(view.active.agent.key)?.key ?? view.active.agent.key
+    : undefined;
+  const primary =
+    related.find((item) => item.key === activeRootKey && sidebar.highlighted.has(item.key)) ??
+    related.find((item) => sidebar.highlighted.has(item.key)) ??
+    related.find((item) => item.key === activeRootKey) ??
+    related[0]!;
+  const relatedKeys = related.map((item) => item.key);
+  const count = model.children.get(primary.key)?.length ?? 0;
+  const highlighted = sidebar.highlighted.has(primary.key);
 
   return (
-    <RelationAnchor agent={agent} sidebar={sidebar}>
+    <RelationAnchor agentKeys={relatedKeys} rowIndex={rowIndex} sidebar={sidebar}>
       <WorkspaceRow
         reference={reference}
         indent={indent}
         view={view}
         onMenu={onMenu}
         relation={{
-          key: agent.key,
+          key: primary.key,
           highlighted,
-          open: singleRoot ? () => sidebar.open(agent) : () => view.navigation.openWorkspace(reference),
-          onHover: (hover) => sidebar.hover(hover ? agent.key : null),
+          open: singleRoot ? () => sidebar.open(primary) : () => view.navigation.openWorkspace(reference),
+          onHover: (hover) => sidebar.hover(hover ? primary.key : null),
           trailing:
             count > 0 ? (
               <ChildBadge
                 count={count}
-                familyHex={familyColor(agent.key)}
+                familyHex={familyColor(primary.key)}
                 highlighted={highlighted}
                 theme={view.theme}
               />
@@ -437,12 +534,18 @@ function compareAgentTitles(left: PluginAgentSnapshot, right: PluginAgentSnapsho
   return left.title.localeCompare(right.title);
 }
 
-export function RelationshipsList({ sidebar }: { sidebar: RelationshipActions }) {
+export function RelationshipsList({
+  sidebar,
+  hostLabel,
+}: {
+  sidebar: RelationshipActions;
+  hostLabel?: (hostId: string) => string;
+}) {
   const { theme, layout } = sidebar.view;
   const styles = useRowStyles(theme);
   const t = useT();
   const order = useRelationOrder(sidebar.model);
-  const nodes = relationshipRows(sidebar.model, order);
+  const nodes = useMemo(() => relationshipRows(sidebar.model, order), [order, sidebar.model]);
   if (!nodes.length) return <Text style={[styles.detail, { padding: 12 }]}>{t("relation.empty")}</Text>;
   const base = layout.compact ? 10 : 12;
   const step = layout.compact ? 12 : 14;
@@ -459,6 +562,7 @@ export function RelationshipsList({ sidebar }: { sidebar: RelationshipActions })
           guides={guides}
           treeStep={step}
           treeBase={base}
+          hostLabel={hostLabel}
         />
       ))}
     </View>

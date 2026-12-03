@@ -432,14 +432,16 @@ function GroupsList(view: PluginSidebarViewProps) {
   const relationships = useMemo(() => agentRelationships(agentGroups), [agentGroups]);
   const families = useMemo(() => relationshipFamilies(relationships), [relationships]);
   const activeAgentKey = useMemo(() => {
-    if (view.active.agent && relationships.agents.has(view.active.agent.key)) {
-      return view.active.agent.key;
+    const activeKey = view.active.agent?.key;
+    if (activeKey) {
+      const resolved = relationships.rootOf.get(activeKey);
+      if (resolved && relationships.agents.has(resolved.key)) return resolved.key;
     }
     const workspaceKey = view.active.workspace?.key;
     if (!workspaceKey) return null;
     const agents = relationships.byWorkspace.get(workspaceKey);
     return agents?.length === 1 ? agents[0].key : null;
-  }, [relationships.agents, relationships.byWorkspace, view.active.agent, view.active.workspace]);
+  }, [relationships.agents, relationships.byWorkspace, relationships.rootOf, view.active.agent, view.active.workspace]);
   const family = useMemo(
     () => activeFamily(relationships, hoveredAgent) ?? activeFamily(relationships, activeAgentKey),
     [activeAgentKey, hoveredAgent, relationships],
@@ -693,6 +695,7 @@ function GroupsList(view: PluginSidebarViewProps) {
       look.projectIndent,
       look.workspaceIndent,
       look.workspaceSort,
+      look.workspaceTitle,
       look.showBackground ? 1 : 0,
     ].join(":");
     return `${ready}|${collapsedPart}|${groupsPart}|${childrenPart}|${ungroupedPart}|${pinnedPart}|${lookPart}`;
@@ -710,11 +713,13 @@ function GroupsList(view: PluginSidebarViewProps) {
     look.showPinned,
     look.workspaceIndent,
     look.workspaceSort,
+    look.workspaceTitle,
     pinned,
   ]);
   const {
     register,
     refresh,
+    refreshSync,
     revealAgent,
     onScroll: onRailScroll,
     onViewportHeight,
@@ -737,18 +742,34 @@ function GroupsList(view: PluginSidebarViewProps) {
     let wasCollapsed = false;
     const workspace = relationships.workspaces.get(agent.key);
     const project = workspace ? workspaceProjects.get(workspace) : undefined;
-    if (!byRelation && project) {
+    const isPinnedVisible = !!workspace && look.showPinned && pinnedKeys.has(workspace);
+    if (!byRelation && project && !isPinnedVisible) {
       const section = sectionOf(layout, project);
       const containingProject = parents[project];
+      const nestedUnder =
+        containingProject && layout.children.get(containingProject)?.includes(project) ? containingProject : undefined;
       const folds = [`p:${project}`];
-      if (containingProject) folds.push(`p:${containingProject}`);
-      if (section !== undefined) folds.push(section === null ? ungroupedKeyOf(project) : `g:${section}`);
+      if (nestedUnder) folds.push(`p:${nestedUnder}`);
+      if (section !== undefined) folds.push(section === null ? ungroupedKeyOf(nestedUnder ?? project) : `g:${section}`);
       wasCollapsed = folds.some((foldKey) => collapsed.has(foldKey));
       if (wasCollapsed) reveal(folds);
     }
     revealAgent(agent.key, { focus: true, wasCollapsed });
     view.navigation.openAgent(agent);
-  }, [byRelation, collapsed, layout, parents, relationships, reveal, revealAgent, ungroupedKeyOf, view.navigation, workspaceProjects]);
+  }, [
+    byRelation,
+    collapsed,
+    layout,
+    look.showPinned,
+    parents,
+    pinnedKeys,
+    relationships,
+    reveal,
+    revealAgent,
+    ungroupedKeyOf,
+    view.navigation,
+    workspaceProjects,
+  ]);
 
   useEffect(() => bindSidebarKeys(viewportRef.current, (key, direction) => {
     const parent = relationships.parents.get(key);
@@ -1005,11 +1026,19 @@ function GroupsList(view: PluginSidebarViewProps) {
     hover: setHoveredAgent,
     register,
     refresh,
+    refreshSync,
   };
   // With relationships off, the project view shows plain rows: no lines, child count or highlight.
-  const renderWorkspace = (reference: WorkspaceRef, indent: number) =>
+  const renderWorkspace = (reference: WorkspaceRef, indent: number, rowIndex?: number) =>
     look.showRelations ? (
-      <RelationshipWorkspace key={reference.key} reference={reference} indent={indent} sidebar={sidebar} onMenu={openWorkspaceMenu} />
+      <RelationshipWorkspace
+        key={reference.key}
+        reference={reference}
+        indent={indent}
+        rowIndex={rowIndex}
+        sidebar={sidebar}
+        onMenu={openWorkspaceMenu}
+      />
     ) : (
       <WorkspaceRow key={reference.key} reference={reference} indent={indent} view={view} onMenu={openWorkspaceMenu} />
     );
@@ -1082,11 +1111,16 @@ function GroupsList(view: PluginSidebarViewProps) {
                 }}
                 style={gutterExtra ? { paddingLeft: gutterExtra } : undefined}
               >
-                {byRelation ? <RelationshipsList sidebar={sidebar} /> : <>
+                {byRelation ? (
+                  <RelationshipsList
+                    sidebar={sidebar}
+                    hostLabel={multiHost && look.showHostTags ? hostLabel : undefined}
+                  />
+                ) : <>
                   {pinned.length ? (
                     <View>
                       <SectionHeading title={t("sidebar.pinned")} view={view} />
-                      {pinned.map((reference) => renderWorkspace(reference, 18))}
+                      {pinned.map((reference, index) => renderWorkspace(reference, 18, index))}
                     </View>
                   ) : null}
 
