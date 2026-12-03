@@ -99,3 +99,90 @@ test("documents compare equal whatever their key order", () => {
   assert.equal(stableJson({ b: 1, a: [{ y: 2, x: null }] }), stableJson({ a: [{ x: null, y: 2 }], b: 1 }));
   assert.notEqual(stableJson({ a: 1 }), stableJson({ a: 2 }));
 });
+
+function storeWithImmediateRemoteRender() {
+  let state = { revision: "r0", values: { groups: [] } };
+  const writes = [];
+  return {
+    writes,
+    read: () => ({
+      ...state,
+      status: "ready",
+      async save(values, revision) {
+        assert.equal(revision, state.revision);
+        writes.push(JSON.parse(JSON.stringify(values)));
+        state = writes.length === 1
+          ? { revision: "remote", values: { groups: ["local", "phone"] } }
+          : { revision: "r2", values };
+        return true;
+      },
+    }),
+  };
+}
+
+test("a queued snapshot cannot overwrite a remote revision that already rendered", async () => {
+  const store = storeWithImmediateRemoteRender();
+  const saver = createSettingsSaver(store.read);
+  const first = saver.save({ groups: ["local"] });
+  const second = saver.save({ groups: ["local", "queued"] });
+  assert.deepEqual(await Promise.all([first, second]), [true, false]);
+  assert.deepEqual(store.writes, [{ groups: ["local"] }]);
+  assert.deepEqual(store.read().values, { groups: ["local", "phone"] });
+});
+
+test("a queued transform rebases on a rendered remote revision and skips a null change", async () => {
+  const store = storeWithImmediateRemoteRender();
+  const saver = createSettingsSaver(store.read);
+  const first = saver.save({ groups: ["local"] });
+  const second = saver.save(({ groups }) => ({ groups: [...groups, "queued"] }));
+  const third = saver.save(() => null);
+  assert.deepEqual(await Promise.all([first, second, third]), [true, true, true]);
+  assert.deepEqual(store.writes, [{ groups: ["local"] }, { groups: ["local", "phone", "queued"] }]);
+});
+
+test("two transforms use the first write even when its revision has not rendered yet", async () => {
+  const store = documentStore({ collapsed: [] });
+  const saver = createSettingsSaver(store.read);
+  const first = saver.save(({ collapsed }) => ({ collapsed: [...collapsed, "g:a"] }));
+  const second = saver.save(({ collapsed }) => collapsed.includes("g:a") ? { collapsed: [] } : null);
+  assert.deepEqual(await Promise.all([first, second]), [true, true]);
+  assert.deepEqual(store.stored(), { collapsed: [] });
+});
+
+test("a transform retries against a new remote revision after a compare-and-save conflict", async () => {
+  let shown = { revision: "r0", values: { groups: [] } };
+  const saver = createSettingsSaver(() => ({
+    ...shown,
+    status: "ready",
+    async save(values, revision) {
+      if (revision === "r0") {
+        shown = { revision: "remote", values: { groups: ["phone"] } };
+        return false;
+      }
+      shown = { revision: "r2", values };
+      return true;
+    },
+  }));
+  assert.equal(await saver.save(({ groups }) => ({ groups: [...groups, "local"] })), true);
+  assert.deepEqual(shown.values, { groups: ["phone", "local"] });
+});
+
+test("a local write rebased on a remote revision cannot authorize an older queued snapshot", async () => {
+  let state = { revision: "r0", values: { groups: [] } };
+  let writes = 0;
+  const saver = createSettingsSaver(() => ({
+    ...state,
+    status: "ready",
+    async save(values) {
+      writes += 1;
+      state = { revision: `local-${writes}`, values };
+      return true;
+    },
+  }));
+  const first = saver.save(({ groups }) => ({ groups: [...groups, "local"] }));
+  const second = saver.save({ groups: ["local", "queued"] });
+  state = { revision: "remote", values: { groups: ["phone"] } };
+  assert.deepEqual(await Promise.all([first, second]), [true, false]);
+  assert.deepEqual(state.values, { groups: ["phone", "local"] });
+  assert.equal(writes, 1);
+});
