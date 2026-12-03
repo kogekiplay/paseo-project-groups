@@ -394,7 +394,7 @@ test("By relation view displays clickable tree rows with full project names, no 
   assert.equal(repRow.props.accessibilityState.selected, true);
 
   // Clicking a tree row opens the agent directly without scrolling.
-  const permRow = renderer.root.findByProps({ accessibilityLabel: "打开MOM 权限工作台", accessibilityRole: "button" });
+  const permRow = renderer.root.findByProps({ accessibilityLabel: "打开MOM 权限工作台，运行中", accessibilityRole: "button" });
   await act(async () => {
     permRow.props.onPress();
     await new Promise((r) => setTimeout(r, 15));
@@ -558,7 +558,7 @@ test("By relation status dots match By project: a workspace's only agent shows t
     return dot[0]?.props.style.backgroundColor;
   };
   assert.equal(dotColor("打开MOM报表"), theme.colors.statusSuccess, "unread finish is green, as in By project");
-  assert.equal(dotColor("打开MOM 权限工作台"), theme.colors.statusWarning, "needs input is orange");
+  assert.equal(dotColor("打开MOM 权限工作台，运行中"), theme.colors.statusWarning, "needs input is orange");
   assert.equal(dotColor("打开MOM CLI"), "transparent");
 });
 
@@ -1823,4 +1823,634 @@ test("visible container folding all families still clears rails and gutterExtra 
   assert.equal(hookApi.rails.length, 0, "visible full fold clears rails synchronously");
   assert.equal(hookApi.laneCount, 0, "visible full fold clears laneCount synchronously");
   assert.equal(hookApi.gutterExtra, 0, "visible full fold clears gutterExtra synchronously");
+});
+
+test("in-workspace subagent tabs (including 2-level tabs) keep cross-workspace children linked to root and preserve highlight when tab is focused", (t) => {
+  const load = createLoader();
+  const model = load("client/relationship-model.ts");
+
+  const p1 = ref("project", "host-a", "proj-main");
+  const p2 = ref("project", "host-a", "proj-worker");
+  const w1 = ref("workspace", "host-a", "ws-main");
+  const w2 = ref("workspace", "host-a", "ws-w1");
+  const w3 = ref("workspace", "host-a", "ws-w2");
+  const wCycle = ref("workspace", "host-a", "ws-cycle");
+
+  const aRoot = ref("agent", "host-a", "ag-root");
+  const aOtherRoot = ref("agent", "host-a", "ag-other-root");
+  const aTab1 = ref("agent", "host-a", "ag-tab-1");
+  const aTab2 = ref("agent", "host-a", "ag-tab-2");
+  const aWorker1 = ref("agent", "host-a", "ag-worker-1");
+  const aWorker2 = ref("agent", "host-a", "ag-worker-2");
+  const aCyc1 = ref("agent", "host-a", "ag-cyc-1");
+  const aCyc2 = ref("agent", "host-a", "ag-cyc-2");
+
+  const rel = model.agentRelationships([
+    { key: `w:${w1.key}`, items: [aRoot, aOtherRoot, aTab1, aTab2] },
+    { key: `w:${w2.key}`, items: [aWorker1] },
+    { key: `w:${w3.key}`, items: [aWorker2] },
+    { key: `w:${wCycle.key}`, items: [aCyc1, aCyc2] },
+    { key: `a:${aRoot.key}`, items: [aTab1] },
+    { key: `a:${aTab1.key}`, items: [aTab2, aWorker1] },
+    { key: `a:${aTab2.key}`, items: [aWorker2] },
+    // Same-workspace cycle must terminate safely without dropping all agents.
+    { key: `a:${aCyc1.key}`, items: [aCyc2] },
+    { key: `a:${aCyc2.key}`, items: [aCyc1] },
+  ]);
+
+  assert.equal(rel.agents.has(aTab1.key), false, "1st-level same-workspace tab is excluded");
+  assert.equal(rel.agents.has(aTab2.key), false, "2nd-level same-workspace tab is excluded");
+  assert.equal(rel.rootOf.get(aTab1.key)?.key, aRoot.key, "rootOf resolves 1st-level tab to root");
+  assert.equal(rel.rootOf.get(aTab2.key)?.key, aRoot.key, "rootOf resolves 2nd-level tab to root");
+  assert.equal(rel.parents.get(aWorker1.key)?.key, aRoot.key, "cross-workspace child of tab1 links to visible root");
+  assert.equal(rel.parents.get(aWorker2.key)?.key, aRoot.key, "cross-workspace child of tab2 links to visible root");
+  assert.deepEqual(
+    plain(rel.children.get(aRoot.key)).map((a) => a.id),
+    ["ag-worker-1", "ag-worker-2"],
+  );
+  assert.equal(model.activeFamily(rel, aTab2.key)?.parent.key, aRoot.key, "activeFamily resolves hidden 2nd-level tab");
+  assert.ok(rel.agents.has(aCyc1.key) && rel.agents.has(aCyc2.key), "same-workspace cycle never hides agents");
+
+  // Full GroupsView check: focusing hidden 2nd-level tab keeps family highlighted in By project
+  // and selects its visible root agent in By relation (even in a multi-root workspace).
+  const harness = makeHarness({
+    platform: "web",
+    syncRect: true,
+    projects: [
+      { ref: p1, hostId: "host-a", displayName: "proj-main", iconRevision: null },
+      { ref: p2, hostId: "host-a", displayName: "proj-worker", iconRevision: null },
+    ],
+    workspaces: [
+      {
+        ref: w1, hostId: "host-a", project: p1, pinnedAt: null, labels: [], background: false,
+        branch: "main", createdAt: "2026-01-01T00:00:00Z", lastPromptAt: null, parentAgent: null,
+        indicator: "done", indicatorLabel: null, id: "ws-main", projectId: "proj-main",
+        projectDisplayName: "proj-main", name: "Main WS", title: "Main WS", status: "done",
+        statusEnteredAt: null, archivingAt: null, diffStat: null,
+      },
+      {
+        ref: w2, hostId: "host-a", project: p2, pinnedAt: null, labels: [], background: false,
+        branch: "feat/w1", createdAt: "2026-01-02T00:00:00Z", lastPromptAt: null, parentAgent: aTab1,
+        indicator: "done", indicatorLabel: null, id: "ws-w1", projectId: "proj-worker",
+        projectDisplayName: "proj-worker", name: "Worker 1", title: "Worker 1", status: "done",
+        statusEnteredAt: null, archivingAt: null, diffStat: null,
+      },
+      {
+        ref: w3, hostId: "host-a", project: p2, pinnedAt: null, labels: [], background: false,
+        branch: "feat/w2", createdAt: "2026-01-03T00:00:00Z", lastPromptAt: null, parentAgent: aTab2,
+        indicator: "done", indicatorLabel: null, id: "ws-w2", projectId: "proj-worker",
+        projectDisplayName: "proj-worker", name: "Worker 2", title: "Worker 2", status: "done",
+        statusEnteredAt: null, archivingAt: null, diffStat: null,
+      },
+    ],
+    agents: [
+      { ref: aRoot, hostId: "host-a", workspace: w1, parentAgent: null, id: "ag-root", workspaceId: "ws-main", status: "idle", background: false, createdAt: "2026-01-01T00:00:00Z", title: "Main Root", requiresAttention: false },
+      { ref: aOtherRoot, hostId: "host-a", workspace: w1, parentAgent: null, id: "ag-other-root", workspaceId: "ws-main", status: "idle", background: false, createdAt: "2026-01-01T00:01:00Z", title: "Other Root", requiresAttention: false },
+      { ref: aTab1, hostId: "host-a", workspace: w1, parentAgent: aRoot, id: "ag-tab-1", workspaceId: "ws-main", status: "idle", background: false, createdAt: "2026-01-01T00:02:00Z", title: "Tab 1", requiresAttention: false },
+      { ref: aTab2, hostId: "host-a", workspace: w1, parentAgent: aTab1, id: "ag-tab-2", workspaceId: "ws-main", status: "running", background: false, createdAt: "2026-01-01T00:03:00Z", title: "Tab 2", requiresAttention: false },
+      { ref: aWorker1, hostId: "host-a", workspace: w2, parentAgent: aTab1, id: "ag-worker-1", workspaceId: "ws-w1", status: "idle", background: false, createdAt: "2026-01-02T00:00:00Z", title: "Worker 1", requiresAttention: false },
+      { ref: aWorker2, hostId: "host-a", workspace: w3, parentAgent: aTab2, id: "ag-worker-2", workspaceId: "ws-w2", status: "idle", background: false, createdAt: "2026-01-03T00:00:00Z", title: "Worker 2", requiresAttention: false },
+    ],
+    groups: [{ id: "g1", name: "Work", projects: [p1.key, p2.key] }],
+    activeAgent: aTab2,
+    activeWorkspace: w1,
+  });
+  const renderer = harness.mount();
+  t.after(() => harness.unmount());
+
+  const badge = renderer.root.findByProps({ accessibilityLabel: "2 个子 Agent", accessibilityRole: "text" });
+  assert.equal(textOf(badge), "2 子");
+  const worker2Row = renderer.root.findByProps({ accessibilityLabel: "打开Worker 2", accessibilityRole: "button" });
+  assert.equal(flattenStyle(worker2Row.props.style).backgroundColor, theme.colors.surface1, "family child stays highlighted when hidden tab is focused");
+  const railOverlay = renderer.root.findByProps({ accessibilityElementsHidden: true, pointerEvents: "none" });
+  assert.equal(railOverlay.findAllByProps({ testID: "rail-child-node" }).length, 2, "both tab-spawned workers render rail dots");
+
+  // Switch to By relation: Main Root is selected (resolved from Tab 2), Other Root is not.
+  act(() => renderer.root.findByProps({ accessibilityLabel: "按关系", accessibilityRole: "button" }).props.onPress());
+  const mainRootRow = renderer.root.findByProps({ accessibilityLabel: "打开Main Root", accessibilityRole: "button" });
+  const otherRootRow = renderer.root.findByProps({ accessibilityLabel: "打开Other Root", accessibilityRole: "button" });
+  assert.equal(mainRootRow.props.accessibilityState.selected, true, "visible root stays selected when its hidden tab is active");
+  assert.equal(otherRootRow.props.accessibilityState.selected, false);
+});
+
+test("multi-root workspace registers all related root keys, scopes child badge to primary family, and draws rails for every family", (t) => {
+  const p1 = ref("project", "host-a", "proj-hub");
+  const p2 = ref("project", "host-a", "proj-spokes");
+  const wHub = ref("workspace", "host-a", "ws-hub");
+  const wChildA = ref("workspace", "host-a", "ws-child-a");
+  const wChildB1 = ref("workspace", "host-a", "ws-child-b1");
+  const wChildB2 = ref("workspace", "host-a", "ws-child-b2");
+
+  const aRootA = ref("agent", "host-a", "ag-root-a");
+  const aRootB = ref("agent", "host-a", "ag-root-b");
+  const aTabOfB = ref("agent", "host-a", "ag-tab-b");
+  const aChildA = ref("agent", "host-a", "ag-child-a");
+  const aChildB1 = ref("agent", "host-a", "ag-child-b1");
+  const aChildB2 = ref("agent", "host-a", "ag-child-b2");
+
+  const harness = makeHarness({
+    platform: "web",
+    syncRect: true,
+    projects: [
+      { ref: p1, hostId: "host-a", displayName: "proj-hub", iconRevision: null },
+      { ref: p2, hostId: "host-a", displayName: "proj-spokes", iconRevision: null },
+    ],
+    workspaces: [
+      {
+        ref: wHub, hostId: "host-a", project: p1, pinnedAt: null, labels: [], background: false,
+        branch: "main", createdAt: "2026-01-01T00:00:00Z", lastPromptAt: null, parentAgent: null,
+        indicator: "done", indicatorLabel: null, id: "ws-hub", projectId: "proj-hub",
+        projectDisplayName: "proj-hub", name: "Hub WS", title: "Hub WS", status: "done",
+        statusEnteredAt: null, archivingAt: null, diffStat: null,
+      },
+      {
+        ref: wChildA, hostId: "host-a", project: p2, pinnedAt: null, labels: [], background: false,
+        branch: "feat/a", createdAt: "2026-01-02T00:00:00Z", lastPromptAt: null, parentAgent: aRootA,
+        indicator: "done", indicatorLabel: null, id: "ws-child-a", projectId: "proj-spokes",
+        projectDisplayName: "proj-spokes", name: "Child A", title: "Child A", status: "done",
+        statusEnteredAt: null, archivingAt: null, diffStat: null,
+      },
+      {
+        ref: wChildB1, hostId: "host-a", project: p2, pinnedAt: null, labels: [], background: false,
+        branch: "feat/b1", createdAt: "2026-01-03T00:00:00Z", lastPromptAt: null, parentAgent: aRootB,
+        indicator: "done", indicatorLabel: null, id: "ws-child-b1", projectId: "proj-spokes",
+        projectDisplayName: "proj-spokes", name: "Child B1", title: "Child B1", status: "done",
+        statusEnteredAt: null, archivingAt: null, diffStat: null,
+      },
+      {
+        ref: wChildB2, hostId: "host-a", project: p2, pinnedAt: null, labels: [], background: false,
+        branch: "feat/b2", createdAt: "2026-01-04T00:00:00Z", lastPromptAt: null, parentAgent: aTabOfB,
+        indicator: "done", indicatorLabel: null, id: "ws-child-b2", projectId: "proj-spokes",
+        projectDisplayName: "proj-spokes", name: "Child B2", title: "Child B2", status: "done",
+        statusEnteredAt: null, archivingAt: null, diffStat: null,
+      },
+    ],
+    agents: [
+      { ref: aRootA, hostId: "host-a", workspace: wHub, parentAgent: null, id: "ag-root-a", workspaceId: "ws-hub", status: "idle", background: false, createdAt: "2026-01-01T00:00:00Z", title: "Root A", requiresAttention: false },
+      { ref: aRootB, hostId: "host-a", workspace: wHub, parentAgent: null, id: "ag-root-b", workspaceId: "ws-hub", status: "idle", background: false, createdAt: "2026-01-01T00:01:00Z", title: "Root B", requiresAttention: false },
+      { ref: aTabOfB, hostId: "host-a", workspace: wHub, parentAgent: aRootB, id: "ag-tab-b", workspaceId: "ws-hub", status: "idle", background: false, createdAt: "2026-01-01T00:02:00Z", title: "Tab B", requiresAttention: false },
+      { ref: aChildA, hostId: "host-a", workspace: wChildA, parentAgent: aRootA, id: "ag-child-a", workspaceId: "ws-child-a", status: "idle", background: false, createdAt: "2026-01-02T00:00:00Z", title: "Child A", requiresAttention: false },
+      { ref: aChildB1, hostId: "host-a", workspace: wChildB1, parentAgent: aRootB, id: "ag-child-b1", workspaceId: "ws-child-b1", status: "idle", background: false, createdAt: "2026-01-03T00:00:00Z", title: "Child B1", requiresAttention: false },
+      { ref: aChildB2, hostId: "host-a", workspace: wChildB2, parentAgent: aTabOfB, id: "ag-child-b2", workspaceId: "ws-child-b2", status: "idle", background: false, createdAt: "2026-01-04T00:00:00Z", title: "Child B2", requiresAttention: false },
+    ],
+    groups: [{ id: "g1", name: "Hub", projects: [p1.key, p2.key] }],
+    activeAgent: aTabOfB,
+    activeWorkspace: wHub,
+  });
+  const renderer = harness.mount();
+  t.after(() => harness.unmount());
+
+  const { familyColor } = harness.load("client/relationship-rail.tsx");
+  const badge = renderer.root.findByProps({ accessibilityLabel: "2 个子 Agent", accessibilityRole: "text" });
+  assert.equal(textOf(badge), "2 子", "badge counts only the representative primary family (aRootB), not all roots combined");
+  assert.equal(
+    badge.findByType("Icon").props.color,
+    familyColor(aRootB.key),
+    "badge adopts the active/highlighted primary root family's color",
+  );
+
+  // Hovering a child of the other root (aRootA) shifts the representative primary family and badge together.
+  const childARow = renderer.root.findByProps({ accessibilityLabel: "打开Child A", accessibilityRole: "button" });
+  act(() => childARow.props.onHoverIn());
+  const hoveredBadge = renderer.root.findByProps({ accessibilityLabel: "1 个子 Agent", accessibilityRole: "text" });
+  assert.equal(textOf(hoveredBadge), "1 子", "hovering another root's child updates the badge to that family's count");
+  assert.equal(
+    hoveredBadge.findByType("Icon").props.color,
+    familyColor(aRootA.key),
+    "badge color matches the hovered family",
+  );
+  act(() => childARow.props.onHoverOut());
+
+  const railOverlay = renderer.root.findByProps({ accessibilityElementsHidden: true, pointerEvents: "none" });
+  assert.equal(
+    railOverlay.findAllByProps({ testID: "rail-parent-node" }).length,
+    2,
+    "both root families in the shared workspace render rails",
+  );
+  assert.equal(
+    railOverlay.findAllByProps({ testID: "rail-child-node" }).length,
+    3,
+    "all 3 cross-workspace children across both families render child dots",
+  );
+});
+
+test("relationshipRows handles a 6,000-node deep chain iteratively without stack overflow and caps guides at 3 levels", () => {
+  const load = createLoader();
+  const model = load("client/relationship-model.ts");
+
+  const depthCount = 6000;
+  const groups = [];
+  let prev = null;
+  for (let i = 0; i < depthCount; i++) {
+    const agent = ref("agent", "h1", `n${i}`);
+    groups.push({ key: `w:h1:ws-${i}`, items: [agent] });
+    if (prev) groups.push({ key: `a:${prev.key}`, items: [agent] });
+    prev = agent;
+  }
+
+  const rel = model.agentRelationships(groups);
+  const rows = model.relationshipRows(rel);
+  assert.equal(rows.length, depthCount);
+  assert.equal(rows[0].depth, 0);
+  assert.equal(rows[depthCount - 1].depth, depthCount - 1);
+  assert.equal(rows[depthCount - 1].agent.id, `n${depthCount - 1}`);
+  for (const row of rows) {
+    assert.ok(row.guides.length <= 3, `guides length (${row.guides.length}) must stay capped at 3`);
+  }
+
+  // Verify branching deep tree keeps the first 3 non-last ancestor guide flags and caps at 3.
+  const branchGroups = [];
+  let parent = ref("agent", "h1", "b0");
+  branchGroups.push({ key: "w:h1:b0", items: [parent] });
+  for (let level = 1; level <= 6; level++) {
+    const first = ref("agent", "h1", `b${level}`);
+    const sibling = ref("agent", "h1", `b${level}-sib`);
+    branchGroups.push({ key: `w:h1:b${level}`, items: [first] });
+    branchGroups.push({ key: `w:h1:b${level}-sib`, items: [sibling] });
+    branchGroups.push({ key: `a:${parent.key}`, items: [first, sibling] });
+    parent = first;
+  }
+  const branchRows = plain(model.relationshipRows(model.agentRelationships(branchGroups)));
+  const deepest = branchRows.find((r) => r.agent.id === "b6");
+  assert.equal(deepest.depth, 6);
+  assert.deepEqual(deepest.guides, [true, true, true], "deepest row keeps exactly 3 ancestor guide flags");
+});
+
+test("web sync batch reads container getBoundingClientRect once and deduplicates shared multi-root nodes", (t) => {
+  const load = createLoader({
+    "react-native": { Platform: { OS: "web" }, View: "View" },
+  });
+  const { useRelationshipRail, clearLaneCountCache } = load("client/relationship-rail.tsx");
+  clearLaneCountCache();
+
+  const families = [];
+  const rowKeys = [];
+  const sharedA = ref("agent", "h1", "shared-a");
+  const sharedB = ref("agent", "h1", "shared-b");
+  const sharedChildA = ref("agent", "h1", "shared-ca");
+  const sharedChildB = ref("agent", "h1", "shared-cb");
+  families.push({ parent: sharedA, children: [sharedChildA] });
+  families.push({ parent: sharedB, children: [sharedChildB] });
+  rowKeys.push(sharedChildA.key, sharedChildB.key);
+
+  for (let i = 0; i < 10; i++) {
+    const p = ref("agent", "h1", `p-${i}`);
+    const c = ref("agent", "h1", `c-${i}`);
+    families.push({ parent: p, children: [c] });
+    rowKeys.push(p.key, c.key);
+  }
+
+  let containerRectReads = 0;
+  let sharedNodeRectReads = 0;
+  let hookApi;
+  const scrollRef = { current: { scrollTo() {} } };
+
+  const sharedNode = {
+    getBoundingClientRect: () => {
+      sharedNodeRectReads += 1;
+      return { top: 120, width: 260, height: 28 };
+    },
+  };
+
+  function SharedRow({ register }) {
+    const refCb = React.useCallback(
+      (node) => {
+        register(sharedA.key, node);
+        register(sharedB.key, node);
+      },
+      [register],
+    );
+    return React.createElement("View", { ref: refCb, testID: "shared-row" });
+  }
+
+  function SingleRow({ agentKey, register }) {
+    const refCb = React.useCallback((node) => register(agentKey, node), [agentKey, register]);
+    return React.createElement("View", { ref: refCb, testID: agentKey });
+  }
+
+  function Harness() {
+    const contentRef = React.useRef(null);
+    hookApi = useRelationshipRail(families, contentRef, scrollRef, { layoutKey: "batch", hasVisibleFamily: true });
+    return React.createElement(
+      "View",
+      { ref: contentRef, testID: "container" },
+      React.createElement(SharedRow, { register: hookApi.register }),
+      rowKeys.map((key) => React.createElement(SingleRow, { key, agentKey: key, register: hookApi.register })),
+    );
+  }
+
+  let topCursor = 160;
+  const createNodeMock = (element) => {
+    const id = element.props?.testID;
+    if (id === "container") {
+      return {
+        getBoundingClientRect: () => {
+          containerRectReads += 1;
+          return { top: 100, width: 260, height: 1200 };
+        },
+      };
+    }
+    if (id === "shared-row") return sharedNode;
+    const myTop = topCursor;
+    topCursor += 32;
+    return { getBoundingClientRect: () => ({ top: myTop, width: 260, height: 28 }) };
+  };
+
+  let renderer;
+  act(() => {
+    renderer = create(React.createElement(Harness), { createNodeMock });
+  });
+  t.after(() => act(() => renderer.unmount()));
+
+  assert.equal(hookApi.rails.length, 12, "all 12 families measured in one sync pass");
+  assert.equal(containerRectReads, 1, "container.getBoundingClientRect() must be read exactly once per sync batch");
+  assert.equal(sharedNodeRectReads, 1, "shared multi-root DOM node must be measured once per sync batch");
+});
+
+test("web reordering workspaces inside the same project with unchanged total height synchronously updates rail coordinates", (t) => {
+  const p1 = ref("project", "host-a", "proj-a");
+  const w1 = ref("workspace", "host-a", "ws-1");
+  const w2 = ref("workspace", "host-a", "ws-2");
+  const a1 = ref("agent", "host-a", "ag-1");
+  const a2 = ref("agent", "host-a", "ag-2");
+
+  const projects = [{ ref: p1, hostId: "host-a", displayName: "proj-a", iconRevision: null }];
+  let ws1Prompt = "2026-01-05T10:00:00Z";
+  let ws2Prompt = "2026-01-01T10:00:00Z";
+  const currentWorkspaces = () => [
+    {
+      ref: w1, hostId: "host-a", project: p1, pinnedAt: null, labels: [], background: false,
+      branch: "main", createdAt: "2026-01-01T00:00:00Z", lastPromptAt: ws1Prompt, parentAgent: null,
+      indicator: "done", indicatorLabel: null, id: "ws-1", projectId: "proj-a",
+      projectDisplayName: "proj-a", name: "Alpha", title: "Alpha", status: "done",
+      statusEnteredAt: null, archivingAt: null, diffStat: null,
+    },
+    {
+      ref: w2, hostId: "host-a", project: p1, pinnedAt: null, labels: [], background: false,
+      branch: "feat/child", createdAt: "2026-01-02T00:00:00Z", lastPromptAt: ws2Prompt, parentAgent: a1,
+      indicator: "done", indicatorLabel: null, id: "ws-2", projectId: "proj-a",
+      projectDisplayName: "proj-a", name: "Beta", title: "Beta", status: "done",
+      statusEnteredAt: null, archivingAt: null, diffStat: null,
+    },
+  ];
+  const agents = [
+    { ref: a1, hostId: "host-a", workspace: w1, parentAgent: null, id: "ag-1", workspaceId: "ws-1", status: "idle", background: false, createdAt: "2026-01-01T00:00:00Z", title: "Alpha", requiresAttention: false },
+    { ref: a2, hostId: "host-a", workspace: w2, parentAgent: a1, id: "ag-2", workspaceId: "ws-2", status: "idle", background: false, createdAt: "2026-01-02T00:00:00Z", title: "Beta", requiresAttention: false },
+  ];
+
+  // Dynamic Y rects that track current workspace order while container height stays constant (400px).
+  const orderOf = () => (ws1Prompt >= ws2Prompt ? [w1.key, w2.key] : [w2.key, w1.key]);
+  const topByAgent = (key) => {
+    const order = orderOf();
+    const idx = key === a1.key ? order.indexOf(w1.key) : order.indexOf(w2.key);
+    return 140 + idx * 40;
+  };
+
+  // Stabilize unchanged query results across renders just like `@getpaseo/plugin`'s `createCollectionQuery`:
+  // when `lastPromptAt` swaps two workspaces inside the same project, `useAgents`, `useProjects`, `useHosts`,
+  // `useSettings`, and grouped `useWorkspaces` (which has no `orderBy`) keep identical array/object references,
+  // while `ProjectBlock`'s ordered `useWorkspaces` returns the new `[w2, w1]` order.
+  const stableHosts = [{ serverId: "host-a", label: "Mac", status: "online" }];
+  const stableProjects = projects.map((p) => p.ref);
+  const stableSettings = new Map();
+  let cachedGroupedWorkspaces = null;
+  let cachedGroupedWorkspacesSig = null;
+  let cachedAgentGroups = null;
+  let cachedAgentGroupsSig = null;
+
+  let SidebarComponent = null;
+  const load = createLoader({
+    "react-native": { Platform: { OS: "web" } },
+    "@getpaseo/plugin/client": {
+      useTranslation: () => ({ locale: "en" }),
+      useSettings: (doc) => {
+        if (!stableSettings.has(doc.id)) {
+          if (doc.id === "groups") {
+            stableSettings.set(doc.id, {
+              status: "ready", revision: "g1", values: { groups: [{ id: "g1", name: "G", projects: [p1.key] }], parents: {} },
+              saving: false, saveError: null, save: async () => true, reset: async () => true, reload: async () => {},
+            });
+          } else if (doc.id === "layout") {
+            stableSettings.set(doc.id, {
+              status: "ready", revision: "l1", values: { collapsed: [] },
+              saving: false, saveError: null, save: async () => true, reset: async () => true, reload: async () => {},
+            });
+          } else if (doc.id === "decorations") {
+            stableSettings.set(doc.id, {
+              status: "ready", revision: "d1", values: { groups: {}, projects: {}, workspaces: {} },
+              saving: false, saveError: null, save: async () => true, reset: async () => true, reload: async () => {},
+            });
+          } else {
+            stableSettings.set(doc.id, {
+              status: "ready", revision: "a1", values: doc.schema.parse({ workspaceSort: "lastPrompt" }),
+              saving: false, saveError: null, save: async () => true, reset: async () => true, reload: async () => {},
+            });
+          }
+        }
+        return stableSettings.get(doc.id);
+      },
+      useHosts: () => stableHosts,
+      useProjects: () => stableProjects,
+      useWorkspaces: (query = {}) => {
+        const list = currentWorkspaces();
+        let filtered = query.where ? list.filter(query.where) : [...list];
+        if (typeof query.orderBy === "function") filtered.sort(query.orderBy);
+        if (!query.groupBy) return filtered.map((w) => w.ref);
+        const grouped = new Map();
+        for (const item of filtered) {
+          const key = query.groupBy(item);
+          if (!grouped.has(key)) grouped.set(key, []);
+          grouped.get(key).push(item.ref);
+        }
+        const entries = [...grouped.entries()].map(([key, items]) => ({ key, title: null, color: null, items }));
+        const sig = entries.map((g) => `${g.key}:${g.items.map((r) => r.key).join(",")}`).join(";");
+        if (sig === cachedGroupedWorkspacesSig && cachedGroupedWorkspaces) return cachedGroupedWorkspaces;
+        cachedGroupedWorkspacesSig = sig;
+        cachedGroupedWorkspaces = entries;
+        return entries;
+      },
+      useAgents: (query = {}) => {
+        const grouped = new Map();
+        for (const item of agents) {
+          if (query.where && !query.where(item)) continue;
+          const raw = query.groupBy(item);
+          const keys = Array.isArray(raw) ? raw : [raw];
+          for (const key of keys) {
+            if (!grouped.has(key)) grouped.set(key, []);
+            grouped.get(key).push(item.ref);
+          }
+        }
+        const entries = [...grouped.entries()].map(([key, items]) => ({ key, title: null, color: null, items }));
+        const sig = entries.map((g) => `${g.key}:${g.items.map((r) => r.key).join(",")}`).join(";");
+        if (sig === cachedAgentGroupsSig && cachedAgentGroups) return cachedAgentGroups;
+        cachedAgentGroupsSig = sig;
+        cachedAgentGroups = entries;
+        return entries;
+      },
+      useProject: () => projects[0],
+      useWorkspace: (wsRef, selector) => {
+        const snap = currentWorkspaces().find((w) => w.ref.key === wsRef.key) ?? null;
+        return snap && selector ? selector(snap) : snap;
+      },
+      useAgent: (aRef, selector) => {
+        const snap = agents.find((a) => a.ref.key === aRef.key) ?? null;
+        return snap && selector ? selector(snap) : snap;
+      },
+      useRpc: () => async () => ({ serverId: "host-a", projectIds: [] }),
+      usePaseo: () => ({}),
+    },
+  });
+  load("index.client.tsx").default({
+    openSettings() {},
+    addSettingsScreen() { return () => {}; },
+    addSidebarView(contribution) { SidebarComponent = contribution.Component; return () => {}; },
+  });
+
+  const viewProps = {
+    theme,
+    layout: { compact: false, platform: "web" },
+    active: { workspace: null, agent: null },
+    navigation: { openWorkspace() {}, openAgent() {}, openTerminal() {}, openProject() {} },
+    dismiss() {},
+  };
+
+  // Identify RelationAnchor Views via their child Pressable accessibilityLabel so rects follow swap!
+  const createNodeMock = (element) => {
+    if (element.type === "ScrollView") return { scrollTo() {} };
+    if (element.type === "View") {
+      if (element.props?.collapsable === false) {
+        // Container View has children array including pinned/groups; RelationAnchor wraps WorkspaceRow.
+        const childType = element.props?.children?.type;
+        if (typeof childType === "function") {
+          const refKey = element.props.children.props?.reference?.key;
+          const agentKey = refKey === w1.key ? a1.key : a2.key;
+          return {
+            getBoundingClientRect: () => ({ top: topByAgent(agentKey), width: 260, height: 28 }),
+          };
+        }
+        return {
+          getBoundingClientRect: () => ({ top: 100, width: 260, height: 400 }),
+        };
+      }
+      return { addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [] };
+    }
+    return {};
+  };
+
+  let renderer;
+  act(() => {
+    renderer = create(React.createElement(SidebarComponent, viewProps), { createNodeMock });
+  });
+  t.after(() => act(() => renderer.unmount()));
+
+  const parentDotTop = () => renderer.root.findByProps({ testID: "rail-parent-node" }).props.style.top;
+  const childDotTop = () => renderer.root.findByProps({ testID: "rail-child-node" }).props.style.top;
+  const initialParentTop = parentDotTop();
+  const initialChildTop = childDotTop();
+  assert.ok(initialParentTop < initialChildTop, "initially Alpha (parent) sits above Beta (child)");
+
+  // Swap lastPromptAt so Beta moves above Alpha inside the SAME project (total height unchanged, no onLayout!).
+  ws2Prompt = "2026-01-06T10:00:00Z";
+  act(() => {
+    renderer.update(React.createElement(SidebarComponent, { ...viewProps }));
+  });
+
+  // Immediately after synchronous update (no setTimeout/RAF), rail coordinates swap to match the new row positions.
+  assert.ok(parentDotTop() > childDotTop(), "after same-project reorder, parent dot synchronously moves below child dot");
+  assert.equal(Math.round(parentDotTop() - initialParentTop), 40, "parent rail dot shifted +40px synchronously");
+  assert.equal(Math.round(childDotTop() - initialChildTop), -40, "child rail dot shifted -40px synchronously");
+});
+
+test("jumpToAgent skips unfolding collapsed group when target is pinned, and unfolds parent host Ungrouped for cross-host sub-projects", async (t) => {
+  const data = sampleCrossProjectData();
+
+  // 1) Pinned target in collapsed group/project: jumpToAgent must NOT unfold collapsed sections.
+  const pinnedWorkspaces = data.workspaces.map((ws) =>
+    ws.id === "ws-cli" ? { ...ws, pinnedAt: "2026-01-01T00:00:00Z" } : ws,
+  );
+  const pinnedHarness = makeHarness({
+    projects: data.projects,
+    workspaces: pinnedWorkspaces,
+    agents: data.agents,
+    groups: [
+      { id: "parent-grp", name: "Parent Group", projects: [data.refs.pCli.key] },
+      { id: "child-grp", name: "Child Group", projects: [data.refs.pRep.key, data.refs.pPerm.key] },
+    ],
+    collapsed: ["g:parent-grp", `p:${data.refs.pCli.key}`],
+    appearance: { showPinned: true },
+    activeAgent: data.refs.aRep,
+    activeWorkspace: data.refs.wRep,
+  });
+  pinnedHarness.mount();
+  t.after(() => pinnedHarness.unmount());
+
+  await act(async () => {
+    assert.equal(pinnedHarness.fireKeyOnAgent(data.refs.aRep.key, "p"), true);
+    await new Promise((r) => setTimeout(r, 15));
+  });
+  assert.deepEqual(pinnedHarness.openedAgents, [data.refs.aCli]);
+  assert.equal(pinnedHarness.savedLayouts.length, 0, "jumping to a pinned workspace must not unfold its collapsed group/project");
+
+  // 2) Cross-host nested sub-project in Ungrouped: pSub (host-b) nested under pParent (host-a).
+  // Real Paseo project ref keys are JSON tuples `["hostId","projectId"]` so `parseProjectKey` splits
+  // Ungrouped by host (`ungrouped:host-a` vs `ungrouped:host-b`); jumpToAgent must unfold `ungrouped:host-a`.
+  const projectRef = (hostId, id) => ({ kind: "project", hostId, id, key: JSON.stringify([hostId, id]) });
+  const pHostA = projectRef("host-a", "proj-parent-a");
+  const pSubHostB = projectRef("host-b", "proj-sub-b");
+  const pTrigger = projectRef("host-a", "proj-trigger");
+  const wTrigger = ref("workspace", "host-a", "ws-trigger");
+  const wSub = ref("workspace", "host-b", "ws-sub");
+  const aTrigger = ref("agent", "host-a", "ag-trigger");
+  const aSub = ref("agent", "host-b", "ag-sub");
+
+  const crossHostHarness = makeHarness({
+    projects: [
+      { ref: pHostA, hostId: "host-a", displayName: "Parent A", iconRevision: null },
+      { ref: pSubHostB, hostId: "host-b", displayName: "Sub B", iconRevision: null },
+      { ref: pTrigger, hostId: "host-a", displayName: "Trigger", iconRevision: null },
+    ],
+    workspaces: [
+      {
+        ref: wTrigger, hostId: "host-a", project: pTrigger, pinnedAt: null, labels: [], background: false,
+        branch: "main", createdAt: "2026-01-01T00:00:00Z", lastPromptAt: null, parentAgent: null,
+        indicator: "done", indicatorLabel: null, id: "ws-trigger", projectId: "proj-trigger",
+        projectDisplayName: "Trigger", name: "Trigger WS", title: "Trigger WS", status: "done",
+        statusEnteredAt: null, archivingAt: null, diffStat: null,
+      },
+      {
+        ref: wSub, hostId: "host-b", project: pSubHostB, pinnedAt: null, labels: [], background: false,
+        branch: "main", createdAt: "2026-01-02T00:00:00Z", lastPromptAt: null, parentAgent: aTrigger,
+        indicator: "done", indicatorLabel: null, id: "ws-sub", projectId: "proj-sub-b",
+        projectDisplayName: "Sub B", name: "Sub WS", title: "Sub WS", status: "done",
+        statusEnteredAt: null, archivingAt: null, diffStat: null,
+      },
+    ],
+    agents: [
+      { ref: aTrigger, hostId: "host-a", workspace: wTrigger, parentAgent: null, id: "ag-trigger", workspaceId: "ws-trigger", status: "idle", background: false, createdAt: "2026-01-01T00:00:00Z", title: "Trigger WS", requiresAttention: false },
+      { ref: aSub, hostId: "host-b", workspace: wSub, parentAgent: aTrigger, id: "ag-sub", workspaceId: "ws-sub", status: "idle", background: false, createdAt: "2026-01-02T00:00:00Z", title: "Sub WS", requiresAttention: false },
+    ],
+    groups: [{ id: "g1", name: "Open", projects: [pTrigger.key] }],
+    parents: { [pSubHostB.key]: pHostA.key },
+    collapsed: ["u:host-a", "u:host-b", `p:${pHostA.key}`, `p:${pSubHostB.key}`],
+    activeAgent: aTrigger,
+    activeWorkspace: wTrigger,
+  });
+  const crossHostRenderer = crossHostHarness.mount();
+  t.after(() => crossHostHarness.unmount());
+
+  await act(async () => {
+    assert.equal(crossHostHarness.fireKeyOnAgent(aTrigger.key, "]"), true);
+    await new Promise((r) => setTimeout(r, 15));
+  });
+  assert.deepEqual(crossHostHarness.openedAgents, [aSub]);
+  assert.equal(crossHostHarness.savedLayouts.length, 1);
+  assert.deepEqual(
+    crossHostHarness.savedLayouts[0],
+    ["u:host-b"],
+    "jumpToAgent unfolds parent host's u:host-a section (leaving u:host-b folded) along with parent and sub-project",
+  );
+  assert.ok(
+    crossHostRenderer.root.findByProps({ accessibilityLabel: "打开Sub WS", accessibilityRole: "button" }),
+    "cross-host nested sub-project workspace is now mounted",
+  );
 });

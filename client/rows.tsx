@@ -762,7 +762,7 @@ export function MetaLine({
 }
 
 /** A compact age that keeps itself current. */
-function TimeAgo({ iso, style }: { iso: string; style: object }) {
+export function TimeAgo({ iso, style }: { iso: string; style: object }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -800,7 +800,7 @@ export function ProjectBlock({
   view: PluginSidebarViewProps;
   onToggle: (key: string) => void;
   onMenu: (reference: ProjectRef) => void;
-  renderWorkspace: (workspace: WorkspaceRef, indent: number) => ReactNode;
+  renderWorkspace: (workspace: WorkspaceRef, indent: number, rowIndex?: number) => ReactNode;
   /** Host name shown after the project name when several hosts are connected; null hides it. */
   hostLabel?: string | null;
   /** Sub-project blocks, hidden while folded. */
@@ -930,7 +930,7 @@ export function ProjectBlock({
       </View>
       {collapsed
         ? null
-        : workspaces.map((workspace) => renderWorkspace(workspace, look.workspaceIndent + shift))}
+        : workspaces.map((workspace, index) => renderWorkspace(workspace, look.workspaceIndent + shift, index))}
       {collapsed ? null : children}
     </View>
   );

@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { act } = require("react-test-renderer");
-const { makeHarness, ref, textOf, theme } = require("./helpers/loader.cjs");
+const React = require("react");
+const { act, create } = require("react-test-renderer");
+const { createLoader, flattenStyle, makeHarness, ref, textOf, theme } = require("./helpers/loader.cjs");
 
 /**
  * One shared fixture mounted in both By project and By relation modes:
@@ -300,3 +301,209 @@ test(
     });
   },
 );
+
+// --- Trailing timestamp, workspace color, status a11y, and host tag parity ---
+
+test("both modes render TimeAgo when rowTrailing is timestamp", (t) => {
+  const data = parityFixture();
+  const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000).toISOString();
+  data.workspaces[1].statusEnteredAt = fiveMinutesAgo;
+
+  const mountMode = (byRelation) => {
+    const harness = makeHarness({
+      locale: "en",
+      projects: data.projects,
+      workspaces: data.workspaces,
+      agents: data.agents,
+      groups: data.groups,
+      appearance: { rowTrailing: "timestamp" },
+    });
+    const renderer = harness.mount();
+    t.after(() => harness.unmount());
+    if (byRelation) {
+      act(() =>
+        renderer.root.findByProps({ accessibilityLabel: "By relation", accessibilityRole: "button" }).props.onPress(),
+      );
+    }
+    return { harness, renderer };
+  };
+
+  const byProject = mountMode(false);
+  const byRelation = mountMode(true);
+  const { TimeAgo: ProjectTimeAgo } = byProject.harness.load("client/rows.tsx");
+  const { TimeAgo: RelationTimeAgo } = byRelation.harness.load("client/rows.tsx");
+
+  const projectTimers = byProject.renderer.root.findAllByType(ProjectTimeAgo);
+  const relationTimers = byRelation.renderer.root.findAllByType(RelationTimeAgo);
+  assert.equal(projectTimers.length, 1);
+  assert.equal(relationTimers.length, 1);
+  assert.equal(projectTimers[0].props.iso, fiveMinutesAgo);
+  assert.equal(relationTimers[0].props.iso, fiveMinutesAgo);
+  assert.ok(textOf(byRelation.renderer.toJSON()).includes("5m"), "By relation displays compact relative age");
+});
+
+test("By relation matches By project for custom workspace text color, openWithStatus a11y, and multi-host tag", (t) => {
+  const projectRef = (hostId, id) => ({ kind: "project", hostId, id, key: JSON.stringify([hostId, id]) });
+  const pAlpha = projectRef("host-a", "prj-alpha");
+  const pRemote = projectRef("host-b", "prj-remote");
+  const wAlpha = ref("workspace", "host-a", "w-alpha");
+  const wRemote = ref("workspace", "host-b", "w-remote");
+  const aAlpha = ref("agent", "host-a", "a-alpha");
+  const aRemote = ref("agent", "host-b", "a-remote");
+
+  const projects = [
+    { ref: pAlpha, hostId: "host-a", displayName: "Alpha", rootPath: "/alpha", iconRevision: null },
+    { ref: pRemote, hostId: "host-b", displayName: "Remote", rootPath: "/remote", iconRevision: null },
+  ];
+  const workspaces = [
+    {
+      ref: wAlpha, hostId: "host-a", project: pAlpha, pinnedAt: null, labels: [], background: false,
+      branch: "main", createdAt: "2026-01-01T10:00:00Z", lastPromptAt: null, parentAgent: null,
+      indicator: "running", indicatorLabel: "Working", id: "w-alpha", projectId: "prj-alpha",
+      projectDisplayName: "Alpha", name: "Alpha task", title: "Alpha task", status: "running",
+      statusEnteredAt: null, archivingAt: null, diffStat: null,
+    },
+    {
+      ref: wRemote, hostId: "host-b", project: pRemote, pinnedAt: null, labels: [], background: false,
+      branch: "feat/remote", createdAt: "2026-01-02T10:00:00Z", lastPromptAt: null, parentAgent: aAlpha,
+      indicator: "done", indicatorLabel: null, id: "w-remote", projectId: "prj-remote",
+      projectDisplayName: "Remote", name: "Remote task", title: "Remote task", status: "done",
+      statusEnteredAt: null, archivingAt: null, diffStat: null,
+    },
+  ];
+  const agents = [
+    {
+      ref: aAlpha, hostId: "host-a", workspace: wAlpha, parentAgent: null, id: "a-alpha", workspaceId: "w-alpha",
+      status: "running", background: false, createdAt: "2026-01-01T10:00:00Z", title: "Alpha task",
+      requiresAttention: false,
+    },
+    {
+      ref: aRemote, hostId: "host-b", workspace: wRemote, parentAgent: aAlpha, id: "a-remote", workspaceId: "w-remote",
+      status: "idle", background: false, createdAt: "2026-01-02T10:00:00Z", title: "Remote task",
+      requiresAttention: false,
+    },
+  ];
+  const customColor = "#e11d48";
+
+  const load = createLoader({
+    "@getpaseo/plugin/client": {
+      useTranslation: () => ({ locale: "en" }),
+      useSettings: (doc) => {
+        if (doc.id === "groups") {
+          return {
+            status: "ready", revision: "g1",
+            values: { groups: [{ id: "g1", name: "Work", projects: [pAlpha.key, pRemote.key] }], parents: {} },
+            saving: false, saveError: null, save: async () => true, reset: async () => true, reload: async () => {},
+          };
+        }
+        if (doc.id === "layout") {
+          return {
+            status: "ready", revision: "l1", values: { collapsed: [] },
+            saving: false, saveError: null, save: async () => true, reset: async () => true, reload: async () => {},
+          };
+        }
+        if (doc.id === "decorations") {
+          return {
+            status: "ready", revision: "d1",
+            values: { groups: {}, projects: {}, workspaces: { [wAlpha.key]: { color: customColor } } },
+            saving: false, saveError: null, save: async () => true, reset: async () => true, reload: async () => {},
+          };
+        }
+        return {
+          status: "ready", revision: "a1", values: doc.schema.parse({ showHostTags: true }),
+          saving: false, saveError: null, save: async () => true, reset: async () => true, reload: async () => {},
+        };
+      },
+      useHosts: () => [
+        { serverId: "host-a", label: "MacBook", status: "online" },
+        { serverId: "host-b", label: "Linux Box", status: "online" },
+      ],
+      useProjects: () => projects.map((p) => p.ref),
+      useWorkspaces: (query = {}) => {
+        const filtered = query.where ? workspaces.filter(query.where) : workspaces;
+        if (!query.groupBy) return filtered.map((w) => w.ref);
+        const grouped = new Map();
+        for (const item of filtered) {
+          const key = query.groupBy(item);
+          if (!grouped.has(key)) grouped.set(key, []);
+          grouped.get(key).push(item.ref);
+        }
+        return [...grouped.entries()].map(([key, items]) => ({ key, title: null, color: null, items }));
+      },
+      useAgents: (query = {}) => {
+        const filtered = query.where ? agents.filter(query.where) : agents;
+        if (!query.groupBy) return filtered.map((a) => a.ref);
+        const grouped = new Map();
+        for (const item of filtered) {
+          const raw = query.groupBy(item);
+          const keys = Array.isArray(raw) ? raw : [raw];
+          for (const key of keys) {
+            if (!grouped.has(key)) grouped.set(key, []);
+            grouped.get(key).push(item.ref);
+          }
+        }
+        return [...grouped.entries()].map(([key, items]) => ({ key, title: null, color: null, items }));
+      },
+      useProject: (pRef, selector) => {
+        const snap = projects.find((p) => p.ref.key === pRef.key) ?? null;
+        return snap && selector ? selector(snap) : snap;
+      },
+      useWorkspace: (wsRef, selector) => {
+        const snap = workspaces.find((w) => w.ref.key === wsRef.key) ?? null;
+        return snap && selector ? selector(snap) : snap;
+      },
+      useAgent: (aRef, selector) => {
+        const snap = agents.find((a) => a.ref.key === aRef.key) ?? null;
+        return snap && selector ? selector(snap) : snap;
+      },
+      useRpc: () => async () => ({ serverId: "host-a", projectIds: [] }),
+      usePaseo: () => ({}),
+    },
+  });
+
+  let SidebarComponent = null;
+  load("index.client.tsx").default({
+    openSettings() {},
+    addSettingsScreen() { return () => {}; },
+    addSidebarView(contribution) { SidebarComponent = contribution.Component; return () => {}; },
+  });
+
+  let renderer;
+  act(() => {
+    renderer = create(
+      React.createElement(SidebarComponent, {
+        theme,
+        layout: { compact: false, platform: "web" },
+        active: { workspace: null, agent: null },
+        navigation: { openWorkspace() {}, openAgent() {}, openTerminal() {}, openProject() {} },
+        dismiss() {},
+      }),
+      {
+        createNodeMock: (el) =>
+          el.type === "ScrollView"
+            ? { scrollTo() {} }
+            : { addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [] },
+      },
+    );
+  });
+  t.after(() => act(() => renderer.unmount()));
+
+  // Switch to By relation mode.
+  act(() =>
+    renderer.root.findByProps({ accessibilityLabel: "By relation", accessibilityRole: "button" }).props.onPress(),
+  );
+
+  // 1) openWithStatus accessibility label matches By project.
+  const alphaRow = renderer.root.findByProps({
+    accessibilityLabel: "Open Alpha task, Working",
+    accessibilityRole: "button",
+  });
+  // 2) Custom workspace color applies to single-root workspace title in By relation.
+  const alphaTitleText = alphaRow.findAllByType("Text").find((node) => textOf(node) === "Alpha task");
+  assert.equal(flattenStyle(alphaTitleText.props.style).color, customColor, "By relation applies custom workspace color");
+
+  // 3) Multi-host project host tags render beside project names when showHostTags is on.
+  const relText = textOf(renderer.toJSON());
+  assert.ok(relText.includes("MacBook"), "By relation displays host-a label when multiHost && showHostTags");
+  assert.ok(relText.includes("Linux Box"), "By relation displays host-b label when multiHost && showHostTags");
+});
