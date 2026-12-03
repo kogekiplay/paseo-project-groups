@@ -108,8 +108,20 @@ function hitGroup(id: string, sorted: readonly MeasuredSlot[], y: number): Hit |
     }
   }
   if (index === from || index === from + 1) return null;
-  const lineY = index < headers.length ? headers[index]!.y : end;
-  return { target: { kind: "group-at", index }, indicator: { kind: "line", y: lineY } };
+  if (index < headers.length) {
+    const anchor = headers[index]!;
+    if (anchor.slot.kind !== "group") return null;
+    return {
+      target: { kind: "group-before", groupId: anchor.slot.groupId },
+      indicator: { kind: "line", y: anchor.y },
+    };
+  }
+  const tail = headers[headers.length - 1];
+  if (!tail || tail.slot.kind !== "group") return null;
+  return {
+    target: { kind: "group-after", groupId: tail.slot.groupId },
+    indicator: { kind: "line", y: end },
+  };
 }
 
 /** Finds the drop target under window coordinate `y`. Null means "drop does nothing here". */

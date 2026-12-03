@@ -78,13 +78,18 @@ export function projectSettingsPath(project: { hostId: string; id: string }): st
 export type DragSubject =
   { kind: "project"; key: string; label: string } | { kind: "group"; id: string; label: string };
 
+/** Stable group drop target anchored to a neighbouring group id rather than a measured index. */
+export type GroupDropTarget =
+  | { kind: "group-before"; groupId: string }
+  | { kind: "group-after"; groupId: string };
+
 /** Where a drop lands. Project targets and group targets never mix. */
 export type DropTarget =
   | { kind: "project-before"; groupId: string; projectKey: string }
   | { kind: "project-after"; groupId: string; projectKey: string }
   | { kind: "into-group"; groupId: string }
   | { kind: "ungroup" }
-  | { kind: "group-at"; index: number };
+  | GroupDropTarget;
 
 export function groupOfProject(groups: readonly ProjectGroup[], key: string): string | null {
   for (const group of groups) if (group.projects.includes(key)) return group.id;
@@ -111,7 +116,7 @@ export function moveProject(
   key: string,
   target: DropTarget,
 ): ProjectGroup[] | null {
-  if (target.kind === "group-at") return null;
+  if (target.kind === "group-before" || target.kind === "group-after") return null;
   const without = groups.map((group) =>
     group.projects.includes(key)
       ? { ...group, projects: group.projects.filter((item) => item !== key) }
@@ -137,14 +142,23 @@ export function moveProject(
   return sameGroups(groups, next) ? null : next;
 }
 
-/** Moves a group so it sits before `index` in the current order. Null when nothing moves. */
-export function moveGroup(groups: readonly ProjectGroup[], id: string, index: number): ProjectGroup[] | null {
+/** Moves a group before or after an anchor group id. Null when nothing moves or an id is unknown. */
+export function moveGroup(
+  groups: readonly ProjectGroup[],
+  id: string,
+  target: GroupDropTarget,
+): ProjectGroup[] | null {
   const from = groups.findIndex((group) => group.id === id);
-  if (from < 0 || index === from || index === from + 1) return null;
+  if (from < 0 || target.groupId === id) return null;
+  if (!groups.some((group) => group.id === target.groupId)) return null;
   const next = [...groups];
   const [moved] = next.splice(from, 1);
   if (!moved) return null;
-  next.splice(index > from ? index - 1 : index, 0, moved);
+  const anchor = next.findIndex((group) => group.id === target.groupId);
+  if (anchor < 0) return null;
+  const insertAt = target.kind === "group-before" ? anchor : anchor + 1;
+  if (insertAt === from) return null;
+  next.splice(insertAt, 0, moved);
   return next;
 }
 
