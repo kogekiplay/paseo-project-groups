@@ -603,7 +603,7 @@ function GroupsList(view: PluginSidebarViewProps) {
   const onDrop = useCallback(
     (subject: DragSubject, target: DropTarget) => {
       if (subject.kind === "project") {
-        if (target.kind === "group-at") return;
+        if (target.kind === "group-before" || target.kind === "group-after") return;
         void savePlacement(({ groups, parents }) =>
           target.kind === "ungroup" || groups.some((group) => group.id === target.groupId)
             ? placeProject(groups, parents, subject.key, target)
@@ -611,14 +611,10 @@ function GroupsList(view: PluginSidebarViewProps) {
         );
         return;
       }
-      if (target.kind !== "group-at") return;
-      const before = groups[target.index]?.id;
-      void saveGroups((current) => {
-        const index = before === undefined ? current.length : current.findIndex((group) => group.id === before);
-        return index < 0 ? null : moveGroup(current, subject.id, index);
-      });
+      if (target.kind !== "group-before" && target.kind !== "group-after") return;
+      void saveGroups((current) => moveGroup(current, subject.id, target));
     },
-    [groups, saveGroups, savePlacement],
+    [saveGroups, savePlacement],
   );
 
   const viewportRef = useRef<View>(null);

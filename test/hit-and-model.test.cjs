@@ -94,23 +94,62 @@ test("hitTest for groups reorders across spans and returns null on no-op adjacen
   // Dropping g1 at index 0 (y=20) or index 1 (y=120) is a no-op.
   assert.equal(hit.hitTest(g1, slots, 20), null);
   assert.equal(hit.hitTest(g1, slots, 120), null);
-  // Past g2's midpoint -> before g3 (index 2, line at 200).
+  // Past g2's midpoint -> before g3 (line at 200).
   assert.deepEqual(plain(hit.hitTest(g1, slots, 180)), {
-    target: { kind: "group-at", index: 2 },
+    target: { kind: "group-before", groupId: "g3" },
     indicator: { kind: "line", y: 200 },
   });
-  // Past g3's midpoint -> at end (index 3, line at ungrouped.y = 300).
+  // Past g3's midpoint -> after g3 (line at ungrouped.y = 300).
   assert.deepEqual(plain(hit.hitTest(g1, slots, 280)), {
-    target: { kind: "group-at", index: 3 },
+    target: { kind: "group-after", groupId: "g3" },
     indicator: { kind: "line", y: 300 },
   });
-  // Dragging g3 above g1's midpoint -> index 0 (line at 0).
+  // Dragging g3 above g1's midpoint -> before g1 (line at 0).
   assert.deepEqual(plain(hit.hitTest(g3, slots, 10)), {
-    target: { kind: "group-at", index: 0 },
+    target: { kind: "group-before", groupId: "g1" },
     indicator: { kind: "line", y: 0 },
   });
   // Unknown group id returns null.
   assert.equal(hit.hitTest({ kind: "group", id: "missing", label: "?" }, slots, 10), null);
+});
+
+test("partial measurement dragging D before B keeps A first instead of jumping to index 0", () => {
+  const groups = [
+    { id: "A", name: "A", projects: [] },
+    { id: "B", name: "B", projects: [] },
+    { id: "C", name: "C", projects: [] },
+    { id: "D", name: "D", projects: [] },
+  ];
+  // Simulate 150ms measure timeout where group A has not reported yet; only B, C, D arrived.
+  const partialSlots = [
+    { slot: { kind: "group", groupId: "B" }, y: 100, height: 30 },
+    { slot: { kind: "group", groupId: "C" }, y: 200, height: 30 },
+    { slot: { kind: "group", groupId: "D" }, y: 300, height: 30 },
+    { slot: { kind: "ungrouped" }, y: 400, height: 30 },
+  ];
+  const dropBeforeB = hit.hitTest({ kind: "group", id: "D", label: "D" }, partialSlots, 110);
+  assert.deepEqual(plain(dropBeforeB), {
+    target: { kind: "group-before", groupId: "B" },
+    indicator: { kind: "line", y: 100 },
+  });
+  assert.deepEqual(
+    plain(model.moveGroup(groups, "D", dropBeforeB.target).map((g) => g.id)),
+    ["A", "D", "B", "C"],
+    "dragging D before B with A unmeasured must land as A, D, B, C (not D, A, B, C)",
+  );
+
+  // Also check dragging A past C when D is unmeasured -> lands right after C (before D).
+  const missingDSlots = [
+    { slot: { kind: "group", groupId: "A" }, y: 0, height: 30 },
+    { slot: { kind: "group", groupId: "B" }, y: 100, height: 30 },
+    { slot: { kind: "group", groupId: "C" }, y: 200, height: 30 },
+  ];
+  const dropAfterC = hit.hitTest({ kind: "group", id: "A", label: "A" }, missingDSlots, 280);
+  assert.deepEqual(plain(dropAfterC.target), { kind: "group-after", groupId: "C" });
+  assert.deepEqual(
+    plain(model.moveGroup(groups, "A", dropAfterC.target).map((g) => g.id)),
+    ["B", "C", "A", "D"],
+  );
 });
 
 test("sameHit compares hits by target and indicator value", () => {
@@ -217,26 +256,33 @@ test("moveProject reorders within a group, moves across groups, ungroups, and re
   assert.equal(model.moveProject(groups, "a", { kind: "project-before", groupId: "g1", projectKey: "a" }), null);
   assert.equal(model.moveProject(groups, "c", { kind: "into-group", groupId: "g1" }), null, "already last");
   assert.equal(model.moveProject(groups, "a", { kind: "into-group", groupId: "missing" }), null);
-  assert.equal(model.moveProject(groups, "a", { kind: "group-at", index: 0 }), null);
+  assert.equal(model.moveProject(groups, "a", { kind: "group-before", groupId: "g1" }), null);
+  assert.equal(model.moveProject(groups, "a", { kind: "group-after", groupId: "g1" }), null);
 });
 
-test("moveGroup reorders forward and backward and ignores adjacent no-op slots", () => {
+test("moveGroup reorders forward and backward by stable groupId and ignores adjacent no-op slots", () => {
   const groups = [
     { id: "g1", name: "One", projects: [] },
     { id: "g2", name: "Two", projects: [] },
     { id: "g3", name: "Three", projects: [] },
   ];
   assert.deepEqual(
-    plain(model.moveGroup(groups, "g1", 3).map((g) => g.id)),
+    plain(model.moveGroup(groups, "g1", { kind: "group-after", groupId: "g3" }).map((g) => g.id)),
     ["g2", "g3", "g1"],
   );
   assert.deepEqual(
-    plain(model.moveGroup(groups, "g3", 0).map((g) => g.id)),
+    plain(model.moveGroup(groups, "g3", { kind: "group-before", groupId: "g1" }).map((g) => g.id)),
     ["g3", "g1", "g2"],
   );
-  assert.equal(model.moveGroup(groups, "g2", 1), null, "same index");
-  assert.equal(model.moveGroup(groups, "g2", 2), null, "immediately after self");
-  assert.equal(model.moveGroup(groups, "missing", 0), null, "unknown id");
+  assert.deepEqual(
+    plain(model.moveGroup(groups, "g1", { kind: "group-before", groupId: "g3" }).map((g) => g.id)),
+    ["g2", "g1", "g3"],
+  );
+  assert.equal(model.moveGroup(groups, "g2", { kind: "group-before", groupId: "g2" }), null, "self before");
+  assert.equal(model.moveGroup(groups, "g2", { kind: "group-after", groupId: "g1" }), null, "already after g1");
+  assert.equal(model.moveGroup(groups, "g2", { kind: "group-before", groupId: "g3" }), null, "already before g3");
+  assert.equal(model.moveGroup(groups, "missing", { kind: "group-before", groupId: "g1" }), null, "unknown id");
+  assert.equal(model.moveGroup(groups, "g1", { kind: "group-before", groupId: "missing" }), null, "unknown anchor");
 });
 
 // --- Regressions R8 & R19 ---

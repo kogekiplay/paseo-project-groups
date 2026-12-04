@@ -1,7 +1,7 @@
 import { useSettings, type PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Modal as NativeModal, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { Modal as NativeModal, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import {
   appearanceDocument,
   WORKSPACE_SORTS,
@@ -105,7 +105,7 @@ function Dropdown({
           top,
           left,
           width: MENU_WIDTH,
-          maxHeight: screenHeight - top - SCREEN_EDGE,
+          maxHeight: Math.max(0, screenHeight - top - SCREEN_EDGE),
           padding: 4,
           borderRadius: 8,
           borderWidth: 1,
@@ -118,7 +118,9 @@ function Dropdown({
           elevation: 8,
         }}
       >
-        {children}
+        <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+          {children}
+        </ScrollView>
       </View>
     </NativeModal>
   );
@@ -310,6 +312,7 @@ function Item({
     <Pressable
       accessibilityRole={checked === undefined ? "button" : "checkbox"}
       accessibilityLabel={label}
+      accessibilityState={checked === undefined ? undefined : { checked }}
       aria-checked={checked}
       onPress={onPress}
       onHoverIn={() => setHovered(true)}
