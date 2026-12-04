@@ -73,9 +73,15 @@ import {
   useRowStyles,
 } from "./rows";
 import { useOptimisticSettings, type SettingsTransform } from "./save";
-import { activeFamily, agentRelationships, relationshipFamilies } from "./relationship-model";
-import { RelationshipRail, useRelationshipRail } from "./relationship-rail";
-import { RelationshipWorkspace, RelationshipsList, type RelationshipActions } from "./relationships";
+import { agentRelationships, relationshipFamilies } from "./relationship-model";
+import { useRelationshipRail } from "./relationship-rail";
+import {
+  LiveRelationshipRail,
+  RelationshipWorkspace,
+  RelationshipsList,
+  createRelationshipHoverStore,
+  type RelationshipActions,
+} from "./relationships";
 import { bindSidebarKeys } from "./web";
 
 const UNGROUPED_KEY = "u";
@@ -386,7 +392,7 @@ function GroupsList(view: PluginSidebarViewProps) {
     orderBy: "pinnedAt",
   });
   const [byRelation, setByRelation] = useState(false);
-  const [hoveredAgent, setHoveredAgent] = useState<string | null>(null);
+  const hoverStore = useMemo(() => createRelationshipHoverStore(), []);
   const visibleWorkspaces = useWorkspaces({
     where: (item) => (look.showBackground || !item.background) && !item.archivingAt,
     groupBy: (item) => item.project.key,
@@ -418,14 +424,6 @@ function GroupsList(view: PluginSidebarViewProps) {
     const agents = relationships.byWorkspace.get(workspaceKey);
     return agents?.length === 1 ? agents[0].key : null;
   }, [relationships.agents, relationships.byWorkspace, relationships.rootOf, view.active.agent, view.active.workspace]);
-  const family = useMemo(
-    () => activeFamily(relationships, hoveredAgent) ?? activeFamily(relationships, activeAgentKey),
-    [activeAgentKey, hoveredAgent, relationships],
-  );
-  const highlighted = useMemo(
-    () => new Set(family ? [family.parent.key, ...family.children.map((agent) => agent.key)] : []),
-    [family],
-  );
 
   const byKey = useMemo(() => new Map(projects.map((project) => [project.key, project])), [projects]);
   const order = useMemo(() => projects.map((project) => project.key), [projects]);
@@ -763,7 +761,7 @@ function GroupsList(view: PluginSidebarViewProps) {
   const switchMode = (next: boolean) => {
     if (next === byRelation) return;
     setByRelation(next);
-    setHoveredAgent(null);
+    hoverStore.clear();
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
@@ -958,6 +956,37 @@ function GroupsList(view: PluginSidebarViewProps) {
     [removeProjectCall, t, toast, withoutDecorations],
   );
 
+  const sidebar = useMemo<RelationshipActions>(
+    () => ({
+      view,
+      model: relationships,
+      activeAgentKey,
+      hoverStore,
+      open: openAgent,
+      register,
+      refresh,
+      refreshSync,
+    }),
+    [activeAgentKey, hoverStore, openAgent, refresh, refreshSync, register, relationships, view],
+  );
+  // With relationships off, the project view shows plain rows: no lines, child count or highlight.
+  const renderWorkspace = useCallback(
+    (reference: WorkspaceRef, indent: number, rowIndex?: number) =>
+      look.showRelations ? (
+        <RelationshipWorkspace
+          key={reference.key}
+          reference={reference}
+          indent={indent}
+          rowIndex={rowIndex}
+          sidebar={sidebar}
+          onMenu={openWorkspaceMenu}
+        />
+      ) : (
+        <WorkspaceRow key={reference.key} reference={reference} indent={indent} view={view} onMenu={openWorkspaceMenu} />
+      ),
+    [look.showRelations, openWorkspaceMenu, sidebar, view],
+  );
+
   if (groupsState.status === "loading" || layoutState.status === "loading") {
     return <StatusMessage message={t("sidebar.loading")} view={view} />;
   }
@@ -1003,31 +1032,6 @@ function GroupsList(view: PluginSidebarViewProps) {
       : drag.subject?.kind === "group"
         ? drag.subject.id
         : null;
-
-  const sidebar: RelationshipActions = {
-    view,
-    model: relationships,
-    highlighted,
-    open: openAgent,
-    hover: setHoveredAgent,
-    register,
-    refresh,
-    refreshSync,
-  };
-  // With relationships off, the project view shows plain rows: no lines, child count or highlight.
-  const renderWorkspace = (reference: WorkspaceRef, indent: number, rowIndex?: number) =>
-    look.showRelations ? (
-      <RelationshipWorkspace
-        key={reference.key}
-        reference={reference}
-        indent={indent}
-        rowIndex={rowIndex}
-        sidebar={sidebar}
-        onMenu={openWorkspaceMenu}
-      />
-    ) : (
-      <WorkspaceRow key={reference.key} reference={reference} indent={indent} view={view} onMenu={openWorkspaceMenu} />
-    );
 
   const projectBlock = (reference: ProjectRef, groupId: string | null, nested = false): ReactNode => {
     const children = nested
@@ -1166,7 +1170,14 @@ function GroupsList(view: PluginSidebarViewProps) {
                   ))}
 
                 </>}
-                <RelationshipRail rails={rails} laneCount={laneCount} activeParentKey={family?.parent.key ?? null} theme={view.theme} />
+                <LiveRelationshipRail
+                  rails={rails}
+                  laneCount={laneCount}
+                  model={relationships}
+                  activeAgentKey={activeAgentKey}
+                  hoverStore={hoverStore}
+                  theme={view.theme}
+                />
               </View>
               {drag.hit ? <DropIndicator hit={drag.hit} theme={view.theme} /> : null}
             </ScrollView>

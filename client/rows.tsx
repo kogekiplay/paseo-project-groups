@@ -8,7 +8,7 @@ import {
   type WorkspaceRef,
 } from "@getpaseo/plugin/client";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useDrag, useDragHandle, useDragSlot } from "./drag";
 import { DecorIcon, useDecorations } from "./decor";
@@ -710,6 +710,33 @@ export function WorkspaceRow({
   );
 }
 
+function MetaLabelChips({
+  hostId,
+  labels,
+  theme,
+}: {
+  hostId: string;
+  labels: readonly string[];
+  theme: Theme;
+}) {
+  const look = useLook();
+  const catalog = useLabelCatalog(hostId);
+  return (
+    <>
+      {labels.map((label) => (
+        <LabelChip
+          key={`label:${labelKey(label)}`}
+          name={label}
+          color={catalog.colors.get(labelKey(label))}
+          theme={theme}
+          fontSize={look.small}
+          lineHeight={look.smallLine}
+        />
+      ))}
+    </>
+  );
+}
+
 /** The line under a workspace name: its branch, then its labels, like the app's meta row. */
 export function MetaLine({
   hostId,
@@ -724,50 +751,60 @@ export function MetaLine({
 }) {
   const look = useLook();
   const styles = useRowStyles(theme);
-  const catalog = useLabelCatalog(hostId);
-  const colors = new Map((catalog.labels ?? []).map((label) => [labelKey(label.name), label.color]));
-  const items: ReactNode[] = [];
-  if (branch) {
-    items.push(
-      <View key="branch" style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 1, minWidth: 0 }}>
-        <Icon name="GitBranch" size={look.small} color={theme.colors.foregroundMuted} />
-        <Text selectable={false} numberOfLines={1} style={[styles.detail, { flexShrink: 1 }]}>
-          {branch}
-        </Text>
-      </View>,
-    );
-  }
-  for (const label of labels) {
-    items.push(
-      <LabelChip
-        key={`label:${labelKey(label)}`}
-        name={label}
-        color={colors.get(labelKey(label))}
-        theme={theme}
-        fontSize={look.small}
-        lineHeight={look.smallLine}
-      />,
-    );
-  }
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0, overflow: "hidden" }}>
-      {items.map((item, index) => (
-        <Fragment key={index}>
-          {index > 0 && index === 1 && branch ? <Text style={styles.detail}>·</Text> : null}
-          {item}
-        </Fragment>
-      ))}
+      {branch ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 1, minWidth: 0 }}>
+          <Icon name="GitBranch" size={look.small} color={theme.colors.foregroundMuted} />
+          <Text selectable={false} numberOfLines={1} style={[styles.detail, { flexShrink: 1 }]}>
+            {branch}
+          </Text>
+        </View>
+      ) : null}
+      {branch && labels.length ? <Text style={styles.detail}>·</Text> : null}
+      {labels.length ? <MetaLabelChips hostId={hostId} labels={labels} theme={theme} /> : null}
     </View>
   );
 }
 
-/** A compact age that keeps itself current. */
+const MINUTE_MS = 60_000;
+const STATIC_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const minuteListeners = new Set<() => void>();
+let minuteTimer: ReturnType<typeof setInterval> | null = null;
+let minuteNow = Date.now();
+
+function subscribeMinuteClock(listener: () => void): () => void {
+  minuteListeners.add(listener);
+  if (minuteTimer === null) {
+    minuteTimer = setInterval(() => {
+      minuteNow = Date.now();
+      for (const notify of minuteListeners) notify();
+    }, MINUTE_MS);
+  }
+  return () => {
+    minuteListeners.delete(listener);
+    if (minuteListeners.size === 0 && minuteTimer !== null) {
+      clearInterval(minuteTimer);
+      minuteTimer = null;
+    }
+  };
+}
+
+function needsMinuteTick(iso: string, now: number): boolean {
+  const time = Date.parse(iso);
+  return Number.isFinite(time) && now - time < STATIC_AGE_MS;
+}
+
+/** A compact age that keeps itself current via a shared minute clock while under 7 days old. */
 export function TimeAgo({ iso, style }: { iso: string; style: object }) {
-  const [now, setNow] = useState(() => Date.now());
+  const [state, setState] = useState(() => ({ iso, now: Date.now() }));
+  const now = state.iso === iso ? state.now : Date.now();
+  if (state.iso !== iso) setState({ iso, now });
+  const live = needsMinuteTick(iso, now);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+    if (!live) return;
+    return subscribeMinuteClock(() => setState((prev) => ({ iso: prev.iso, now: minuteNow })));
+  }, [live]);
   return (
     <Text selectable={false} numberOfLines={1} style={style}>
       {compactTimeAgo(iso, now)}

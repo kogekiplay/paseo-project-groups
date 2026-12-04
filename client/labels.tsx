@@ -69,6 +69,21 @@ export function labelColors(color: string | undefined, theme: Theme): { text: st
   return { text: (isDark(theme) ? TEXT_DARK : TEXT_LIGHT)[color], ground: `${FILL[color]}1a` };
 }
 
+const EMPTY_COLORS: ReadonlyMap<string, string> = new Map();
+const colorMapCache = new WeakMap<readonly LabelDefinition[], ReadonlyMap<string, string>>();
+
+function cachedColorMap(labels: readonly LabelDefinition[] | null | undefined): ReadonlyMap<string, string> {
+  if (!labels?.length) return EMPTY_COLORS;
+  let cached = colorMapCache.get(labels);
+  if (!cached) {
+    const map = new Map<string, string>();
+    for (const label of labels) map.set(labelKey(label.name), label.color);
+    colorMapCache.set(labels, map);
+    cached = map;
+  }
+  return cached;
+}
+
 /**
  * A host's labels with colors. `labels` is null until known, or when this host's daemon does not
  * answer for it; callers then fall back to the names on the workspaces.
@@ -87,7 +102,8 @@ export function useLabelCatalog(hostId: string) {
     () => client.invalidateQueries({ queryKey: ["project-groups", "labels", hostId] }),
     [client, hostId],
   );
-  return { labels: query.data?.labels ?? null, refresh };
+  const labels = query.data?.labels ?? null;
+  return { labels, colors: cachedColorMap(labels), refresh };
 }
 
 export function LabelChip({
