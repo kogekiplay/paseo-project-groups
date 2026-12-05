@@ -616,6 +616,7 @@ export function WorkspaceRow({
   view,
   onMenu,
   relation,
+  showProject = false,
 }: {
   reference: WorkspaceRef;
   indent: number;
@@ -628,6 +629,7 @@ export function WorkspaceRow({
     onHover(hovered: boolean): void;
     trailing: ReactNode;
   };
+  showProject?: boolean;
 }) {
   const look = useLook();
   const styles = useRowStyles(view.theme);
@@ -640,14 +642,17 @@ export function WorkspaceRow({
     indicatorLabel: item.indicatorLabel,
     additions: item.diffStat?.additions ?? 0,
     deletions: item.diffStat?.deletions ?? 0,
+    project: showProject ? item.projectDisplayName : null,
     branch: item.branch,
     labels: item.labels,
     enteredAt: item.statusEnteredAt,
   }));
   const open = useCallback(() => view.navigation.openWorkspace(reference), [view.navigation, reference]);
   if (!workspace) return null;
+  const project = showProject && workspace.project ? workspace.project : null;
   const branch = look.showBranch && workspace.branch && workspace.branch !== workspace.title ? workspace.branch : null;
   const labels = look.showLabels ? workspace.labels : [];
+  const hasMeta = Boolean(project || branch || labels.length);
   const active = view.active.workspace?.key === reference.key;
   const color = indicatorColor(workspace.indicator, view.theme);
   const trailing =
@@ -679,7 +684,7 @@ export function WorkspaceRow({
       ]}
     >
       {look.showStatusDots ? <StatusDot color={color} running={workspace.indicator === "running"} /> : null}
-      <View style={{ flex: 1, minWidth: 0, paddingVertical: branch || labels.length ? 3 : 0 }}>
+      <View style={{ flex: 1, minWidth: 0, paddingVertical: hasMeta ? 3 : 0 }}>
         <Text
           selectable={false}
           numberOfLines={1}
@@ -691,8 +696,8 @@ export function WorkspaceRow({
         >
           {workspace.title}
         </Text>
-        {branch || labels.length ? (
-          <MetaLine hostId={reference.hostId} branch={branch} labels={labels} theme={view.theme} />
+        {hasMeta ? (
+          <MetaLine hostId={reference.hostId} project={project} branch={branch} labels={labels} theme={view.theme} />
         ) : null}
       </View>
       {relation?.trailing}
@@ -737,14 +742,16 @@ function MetaLabelChips({
   );
 }
 
-/** The line under a workspace name: its branch, then its labels, like the app's meta row. */
+/** The line under a workspace name: optional project (pinned rows), branch, and labels. */
 export function MetaLine({
   hostId,
+  project = null,
   branch,
   labels,
   theme,
 }: {
   hostId: string;
+  project?: string | null;
   branch: string | null;
   labels: readonly string[];
   theme: Theme;
@@ -753,6 +760,15 @@ export function MetaLine({
   const styles = useRowStyles(theme);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minWidth: 0, overflow: "hidden" }}>
+      {project ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 1, minWidth: 0 }}>
+          <Icon name="Folder" size={look.small} color={theme.colors.foregroundMuted} />
+          <Text selectable={false} numberOfLines={1} style={[styles.detail, { flexShrink: 1 }]}>
+            {project}
+          </Text>
+        </View>
+      ) : null}
+      {project && (branch || labels.length) ? <Text style={styles.detail}>·</Text> : null}
       {branch ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 1, minWidth: 0 }}>
           <Icon name="GitBranch" size={look.small} color={theme.colors.foregroundMuted} />
