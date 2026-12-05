@@ -575,6 +575,7 @@ function RelatedWorkspaceRow({
   activeRootKey,
   sidebar,
   onMenu,
+  showProject = false,
 }: {
   reference: WorkspaceRef;
   indent: number;
@@ -584,6 +585,7 @@ function RelatedWorkspaceRow({
   activeRootKey: string | undefined;
   sidebar: RelationshipActions;
   onMenu: (ref: WorkspaceRef) => void;
+  showProject?: boolean;
 }) {
   const { model, view } = sidebar;
   const highlightedKey = useHighlightedRelatedKey(
@@ -624,6 +626,7 @@ function RelatedWorkspaceRow({
         indent={indent}
         view={view}
         onMenu={onMenu}
+        showProject={showProject}
         relation={{
           key: primary.key,
           highlighted,
@@ -650,18 +653,28 @@ export function RelationshipWorkspace({
   rowIndex,
   sidebar,
   onMenu,
+  showProject = false,
 }: {
   reference: WorkspaceRef;
   indent: number;
   rowIndex?: number;
   sidebar: RelationshipActions;
   onMenu: (ref: WorkspaceRef) => void;
+  showProject?: boolean;
 }) {
   const { model, view } = sidebar;
   const agents = model.byWorkspace.get(reference.key) ?? [];
   const related = agents.filter((agent) => model.parents.has(agent.key) || model.children.has(agent.key));
   if (!related.length) {
-    return <WorkspaceRow reference={reference} indent={indent} view={view} onMenu={onMenu} />;
+    return (
+      <WorkspaceRow
+        reference={reference}
+        indent={indent}
+        view={view}
+        onMenu={onMenu}
+        showProject={showProject}
+      />
+    );
   }
   const singleRoot = agents.length === 1;
   const activeRootKey = view.active.agent
@@ -678,6 +691,7 @@ export function RelationshipWorkspace({
       activeRootKey={activeRootKey}
       sidebar={sidebar}
       onMenu={onMenu}
+      showProject={showProject}
     />
   );
 }

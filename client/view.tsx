@@ -654,6 +654,8 @@ function GroupsList(view: PluginSidebarViewProps) {
     const pinnedPart = pinned.map((workspace) => workspace.key).join(",");
     const lookPart = [
       look.row,
+      look.line,
+      look.smallLine,
       look.groupGap,
       look.showBranch ? 1 : 0,
       look.showLabels ? 1 : 0,
@@ -671,12 +673,14 @@ function GroupsList(view: PluginSidebarViewProps) {
     layout,
     layoutState.status,
     look.groupGap,
+    look.line,
     look.projectIndent,
     look.row,
     look.showBackground,
     look.showBranch,
     look.showLabels,
     look.showPinned,
+    look.smallLine,
     look.workspaceIndent,
     look.workspaceSort,
     look.workspaceTitle,
@@ -971,7 +975,7 @@ function GroupsList(view: PluginSidebarViewProps) {
   );
   // With relationships off, the project view shows plain rows: no lines, child count or highlight.
   const renderWorkspace = useCallback(
-    (reference: WorkspaceRef, indent: number, rowIndex?: number) =>
+    (reference: WorkspaceRef, indent: number, rowIndex?: number, showProject = false) =>
       look.showRelations ? (
         <RelationshipWorkspace
           key={reference.key}
@@ -980,9 +984,17 @@ function GroupsList(view: PluginSidebarViewProps) {
           rowIndex={rowIndex}
           sidebar={sidebar}
           onMenu={openWorkspaceMenu}
+          showProject={showProject}
         />
       ) : (
-        <WorkspaceRow key={reference.key} reference={reference} indent={indent} view={view} onMenu={openWorkspaceMenu} />
+        <WorkspaceRow
+          key={reference.key}
+          reference={reference}
+          indent={indent}
+          view={view}
+          onMenu={openWorkspaceMenu}
+          showProject={showProject}
+        />
       ),
     [look.showRelations, openWorkspaceMenu, sidebar, view],
   );
@@ -1110,7 +1122,7 @@ function GroupsList(view: PluginSidebarViewProps) {
                   {pinned.length ? (
                     <View>
                       <SectionHeading title={t("sidebar.pinned")} view={view} />
-                      {pinned.map((reference, index) => renderWorkspace(reference, 18, index))}
+                      {pinned.map((reference, index) => renderWorkspace(reference, 18, index, true))}
                     </View>
                   ) : null}
 
