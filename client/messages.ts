@@ -69,6 +69,8 @@ const en = {
   },
   project: {
     dragHint: "Drag to move to another group",
+    pinnedCount_one: "{{count}} pinned workspace",
+    pinnedCount_other: "{{count}} pinned workspaces",
     newWorkspace: "New workspace in {{name}}",
     actions: "Actions for {{name}}",
     moveToGroup: "Move to group",
@@ -305,6 +307,7 @@ const ko = {
   },
   project: {
     dragHint: "끌어서 다른 그룹으로 옮깁니다",
+    pinnedCount_other: "고정된 워크스페이스 {{count}}개",
     newWorkspace: "{{name}}에 새 워크스페이스",
     actions: "{{name}} 작업",
     moveToGroup: "그룹으로 옮기기",
@@ -528,6 +531,7 @@ const zhCN = {
   },
   project: {
     dragHint: "拖动移至其他分组",
+    pinnedCount_other: "{{count}} 个已置顶工作区",
     newWorkspace: "在{{name}}中新建工作区",
     actions: "{{name}}的操作",
     moveToGroup: "移至分组",
@@ -759,6 +763,8 @@ const es = {
   },
   project: {
     dragHint: "Arrastra para mover el proyecto a otro grupo",
+    pinnedCount_one: "{{count}} espacio de trabajo fijado",
+    pinnedCount_other: "{{count}} espacios de trabajo fijados",
     newWorkspace: "Crear espacio de trabajo en {{name}}",
     actions: "Acciones de {{name}}",
     moveToGroup: "Mover a un grupo",

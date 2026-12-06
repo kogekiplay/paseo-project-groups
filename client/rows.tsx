@@ -489,10 +489,20 @@ export function StatusDot({ color, running = false }: { color: string; running?:
 }
 
 /** A workspace that appears under its project row. */
-function isListed(item: PluginWorkspaceSnapshot, look: Look): boolean {
+export function isListed(
+  item: PluginWorkspaceSnapshot,
+  look: Pick<Look, "showPinned" | "showBackground">,
+): boolean {
   // Pinned workspaces live in the Pinned section unless the user hid it.
   return (!look.showPinned || !item.pinnedAt) && (look.showBackground || !item.background) && !item.archivingAt;
 }
+
+/** Whether a project row has any workspaces or sub-projects listed beneath it. */
+export function hasListedRows(listedWorkspaces: number, subProjects: number): boolean {
+  return listedWorkspaces > 0 || subProjects > 0;
+}
+
+const NOOP = () => {};
 
 /**
  * Most urgent workspace status for a folded row, or "done" when `where` is null.
@@ -835,6 +845,7 @@ export function ProjectBlock({
   subProjects,
   collapsed,
   dragging,
+  pinnedCount = 0,
   view,
   onToggle,
   onMenu,
@@ -850,6 +861,8 @@ export function ProjectBlock({
   subProjects: readonly string[];
   collapsed: boolean;
   dragging: boolean;
+  /** Number of this project's workspaces currently shown in the Pinned section. */
+  pinnedCount?: number;
   view: PluginSidebarViewProps;
   onToggle: (key: string) => void;
   onMenu: (reference: ProjectRef) => void;
@@ -869,6 +882,7 @@ export function ProjectBlock({
     where: listed,
     orderBy: look.workspaceSort === "name" ? "name" : compareWorkspaceTimes(look.workspaceSort),
   });
+  const expandable = hasListedRows(workspaces.length, subProjects.length);
   const rolledUp = (item: PluginWorkspaceSnapshot) =>
     (item.project.key === reference.key || subProjects.includes(item.project.key)) && isListed(item, look);
   const status = useFoldedStatus(collapsed && look.showFoldedStatus ? rolledUp : null);
@@ -895,10 +909,10 @@ export function ProjectBlock({
     decorations.open({ kind: "projects", key: reference.key, name });
   }, [controller, decorations, reference.key, name]);
   const toggle = useCallback(() => {
-    if (controller.recentlyDropped()) return;
+    if (!expandable || controller.recentlyDropped()) return;
     onToggle(reference.key);
-  }, [controller, onToggle, reference.key]);
-  const handle = useDragHandle({ kind: "project", key: reference.key, label: name }, toggle);
+  }, [controller, expandable, onToggle, reference.key]);
+  const handle = useDragHandle({ kind: "project", key: reference.key, label: name }, expandable ? toggle : NOOP);
   const create = useCallback(() => view.navigation.openProject(reference), [view.navigation, reference]);
 
   if (!project) return null;
@@ -909,11 +923,11 @@ export function ProjectBlock({
       <View {...handle.pressCapture}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={t(collapsed ? "common.expand" : "common.collapse", { name })}
-          accessibilityState={{ expanded: !collapsed }}
+          accessibilityLabel={expandable ? t(collapsed ? "common.expand" : "common.collapse", { name }) : name}
+          accessibilityState={expandable ? { expanded: !collapsed } : undefined}
           {...sidebarNavProps({ pgNav: "" })}
           accessibilityHint={t("project.dragHint")}
-          onPress={toggle}
+          onPress={expandable ? toggle : undefined}
           onLongPress={handle.onLongPress}
           onPressOut={handle.onPressOut}
           onHoverIn={hover.onHoverIn}
@@ -921,7 +935,11 @@ export function ProjectBlock({
           style={[styles.row, styles.rounded, { paddingLeft: look.projectIndent + shift }]}
         >
           {holdsActive ? <ActiveFill theme={view.theme} inset={0} /> : null}
-          <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={look.icon - 1} color={muted} />
+          {expandable ? (
+            <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} size={look.icon - 1} color={muted} />
+          ) : (
+            <View style={{ width: look.icon - 1 }} />
+          )}
           <Badged status={status} theme={view.theme} reserve={look.showFoldedStatus}>
             {decoration.icon || look.showProjectIcons ? (
               <Pressable
@@ -948,6 +966,19 @@ export function ProjectBlock({
             >
               {name}
             </Text>
+            {!expandable && pinnedCount > 0 ? (
+              <View
+                accessible
+                accessibilityRole="text"
+                accessibilityLabel={t("project.pinnedCount", { count: pinnedCount })}
+                style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}
+              >
+                <Icon name="Pin" size={look.small} color={muted} />
+                <Text selectable={false} numberOfLines={1} style={styles.detail}>
+                  {pinnedCount}
+                </Text>
+              </View>
+            ) : null}
             {hostLabel ? <HostTag label={hostLabel} theme={view.theme} /> : null}
           </View>
           <RowActions
