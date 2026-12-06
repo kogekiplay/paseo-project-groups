@@ -70,6 +70,8 @@ import {
   TextButton,
   UngroupedHeader,
   WorkspaceRow,
+  hasListedRows,
+  isListed,
   useRowStyles,
 } from "./rows";
 import { useOptimisticSettings, type SettingsTransform } from "./save";
@@ -395,15 +397,28 @@ function GroupsList(view: PluginSidebarViewProps) {
   const hoverStore = useMemo(() => createRelationshipHoverStore(), []);
   const visibleWorkspaces = useWorkspaces({
     where: (item) => (look.showBackground || !item.background) && !item.archivingAt,
-    groupBy: (item) => item.project.key,
+    groupBy: (item) => `${isListed(item, look) ? "l" : "p"}:${item.project.key}`,
   });
-  const workspaceProjects = useMemo(() => {
-    const result = new Map<string, string>();
+  const { workspaceProjects, listedProjects } = useMemo(() => {
+    const projectsByWorkspace = new Map<string, string>();
+    const listed = new Set<string>();
     for (const group of visibleWorkspaces) {
-      for (const workspace of group.items) result.set(workspace.key, group.key);
+      const isListedGroup = group.key.startsWith("l:");
+      const projectKey =
+        isListedGroup || group.key.startsWith("p:") ? group.key.slice(2) : group.key;
+      if (isListedGroup && group.items.length > 0) listed.add(projectKey);
+      for (const workspace of group.items) projectsByWorkspace.set(workspace.key, projectKey);
     }
-    return result;
+    return { workspaceProjects: projectsByWorkspace, listedProjects: listed };
   }, [visibleWorkspaces]);
+  const pinnedCountByProject = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const workspace of pinned) {
+      const projectKey = workspaceProjects.get(workspace.key);
+      if (projectKey) counts.set(projectKey, (counts.get(projectKey) ?? 0) + 1);
+    }
+    return counts;
+  }, [pinned, workspaceProjects]);
   const agentGroups = useAgents({
     where: (agent) => !agent.background && workspaceProjects.has(agent.workspace.key),
     orderBy: ["createdAt", "asc"],
@@ -568,7 +583,7 @@ function GroupsList(view: PluginSidebarViewProps) {
     },
     [saveLayout],
   );
-  /** Every group, Ungrouped section, project and sub-project. */
+  /** Every group, Ungrouped section, project and sub-project (used when expanding all). */
   const foldKeys = useMemo(
     () => [
       ...groups.map((group) => `g:${group.id}`),
@@ -577,7 +592,18 @@ function GroupsList(view: PluginSidebarViewProps) {
     ],
     [groups, order, ungroupedSections],
   );
-  const allFolded = foldKeys.every((key) => collapsed.has(key));
+  /** Rows that currently have a chevron and can be folded. */
+  const foldableKeys = useMemo(
+    () => [
+      ...groups.map((group) => `g:${group.id}`),
+      ...ungroupedSections.map((section) => section.foldKey),
+      ...order
+        .filter((key) => hasListedRows(listedProjects.has(key) ? 1 : 0, layout.children.get(key)?.length ?? 0))
+        .map((key) => `p:${key}`),
+    ],
+    [groups, layout.children, listedProjects, order, ungroupedSections],
+  );
+  const allFolded = foldableKeys.every((key) => collapsed.has(key));
   const toggleGroup = useCallback((id: string) => toggle(`g:${id}`), [toggle]);
   const toggleProject = useCallback((key: string) => toggle(`p:${key}`), [toggle]);
 
@@ -594,9 +620,11 @@ function GroupsList(view: PluginSidebarViewProps) {
   const foldAll = useCallback(() => {
     if (allFolded) reveal(foldKeys);
     else void saveLayout(({ collapsed }) =>
-      foldKeys.every((key) => collapsed.includes(key)) ? null : { collapsed: foldAllKeys(collapsed, foldKeys) },
+      foldableKeys.every((key) => collapsed.includes(key))
+        ? null
+        : { collapsed: foldAllKeys(collapsed, foldableKeys) },
     );
-  }, [allFolded, foldKeys, reveal, saveLayout]);
+  }, [allFolded, foldKeys, foldableKeys, reveal, saveLayout]);
 
   const onDrop = useCallback(
     (subject: DragSubject, target: DropTarget) => {
@@ -1058,6 +1086,7 @@ function GroupsList(view: PluginSidebarViewProps) {
         subProjects={children.map((child) => child.key)}
         collapsed={collapsed.has(`p:${reference.key}`)}
         dragging={draggingKey === reference.key}
+        pinnedCount={pinnedCountByProject.get(reference.key) ?? 0}
         view={view}
         onToggle={toggleProject}
         onMenu={openProjectMenu}
