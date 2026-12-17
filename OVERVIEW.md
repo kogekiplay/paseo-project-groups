@@ -37,7 +37,7 @@ Open **Display → Settings…** in the sidebar toolbar to preview changes.
 - **Activity** — Choose a spinning circle, running cat or dog, hopping rabbit or launching rocket. Pick its color and where status appears.
 - **Lines** — Choose 1, 2 or 3 pixels and a color for both views. The default is 2 pixels with automatic colors. **Lines between workspaces** controls the colored links and counts in By project. Local branches stay visible.
 - **Appearance** — Adjust text size, row height, spacing and indentation. Choose whether to show project icons, bold group names and host tags.
-- **Workspaces** — Sort by name, creation time or last prompt. Show a title or branch name, with optional labels below. Use the right side for changed lines or last activity. Choose whether to show background workspaces and a separate Pinned section.
+- **Workspaces** — Sort by name, creation time or last prompt. Show a title or branch name, with optional labels below. **Pull requests** shows the branch's GitHub pull request and its check status under the name. Select the number to open it in GitHub. Use the right side for changed lines or last activity. Choose whether to show background workspaces and a separate Pinned section.
 
 The plugin follows the app language or uses your choice of English, Korean, Simplified Chinese or Spanish.
 
@@ -49,6 +49,7 @@ With a sidebar row focused on desktop or web, use ↑ and ↓ to move between ro
 
 - The host providing this view saves groups, order, nesting, colors and icons. Each device saves its own appearance and collapsed rows. Removing the plugin deletes its group and decoration settings. Update it in place to keep them.
 - The plugin reads project, workspace and agent information from Paseo. It uses the local daemon for project images, label colors, read state, project actions and provider subagent information. It sends no prompts or tool results to providers and contacts no external service.
+- With **Pull requests** on, the plugin reads the workspace list of each connected host once a minute. It shows the pull request and check status that Paseo has already found for each branch. The plugin sends no requests to GitHub and needs no GitHub token. Turn the option off to stop these reads.
 - Only the host running the plugin supplies its provider-managed workers, such as Codex subagents. The sidebar uses their IDs, titles, parent links and status. On Paseo 0.19 or later, selecting a worker opens its native panel or focuses the existing one. Older clients open the parent conversation.
 - The sidebar shows each subagent’s model and reasoning effort when available. If Paseo omits those fields for a running Codex worker, the plugin looks up its thread ID in the local Codex database (`$CODEX_HOME/state_5.sqlite`, normally `~/.codex/state_5.sqlite`). It reads only the model and effort, without reading conversation text or writing to the database. Missing values stay blank.
 - Project renaming and removal apply only to the host running the plugin. Renaming changes the name throughout Paseo. Project settings are available on desktop and web.

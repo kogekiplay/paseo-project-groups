@@ -37,7 +37,7 @@ Abre **Opciones de vista → Ajustes…** para ver cómo quedarán los cambios.
 - **Actividad** permite elegir un círculo giratorio, un gato o un perro corriendo, un conejo saltando o un cohete despegando. También puedes cambiar el color y dónde aparece el estado.
 - **Líneas** cambia el color y el grosor en ambas vistas. Puedes elegir 1, 2 o 3 píxeles. El valor inicial es de 2 píxeles con colores automáticos. Si desactivas **Líneas entre espacios**, las ramas internas siguen visibles.
 - **Apariencia** ajusta el tamaño del texto, la altura de las filas, la distancia entre grupos y la sangría. Puedes mostrar los iconos de proyecto, los grupos en negrita y las etiquetas de host.
-- **Espacios de trabajo** permite ordenar por nombre, creación o último mensaje. Puedes usar el nombre de la rama como título, mostrar etiquetas debajo y ver las líneas modificadas o la última actividad a la derecha.
+- **Espacios de trabajo** permite ordenar por nombre, creación o último mensaje. Puedes usar el nombre de la rama como título, mostrar etiquetas debajo y ver las líneas modificadas o la última actividad a la derecha. **Solicitudes de extracción** muestra bajo el nombre la solicitud de extracción de GitHub de la rama y el estado de sus comprobaciones. Selecciona el número para abrirla en GitHub.
 
 El plugin sigue el idioma de la aplicación. También puedes elegir español, inglés, coreano o chino simplificado.
 
@@ -49,6 +49,7 @@ En la aplicación de escritorio y en el navegador, enfoca una fila de la barra l
 
 - El host que ofrece la vista guarda los grupos, su orden, la jerarquía, los colores y los iconos. Cada dispositivo guarda la apariencia y las filas contraídas. Actualiza el plugin sin desinstalarlo para conservar los grupos y los iconos.
 - El plugin lee información de proyectos, espacios de trabajo y agentes de Paseo. Usa el servicio local de Paseo para las imágenes, los colores de las etiquetas, el estado de lectura, las acciones de proyecto y los subagentes del proveedor. No contacta con servicios externos ni envía instrucciones o resultados de herramientas a proveedores.
+- Con **Solicitudes de extracción** activado, el plugin lee la lista de espacios de trabajo de cada host conectado una vez por minuto. Muestra la solicitud de extracción y las comprobaciones que Paseo ya encontró para cada rama. El plugin no envía peticiones a GitHub ni necesita un token de GitHub. Desactiva la opción para detener estas lecturas.
 - Los subagentes internos de proveedores como Codex solo aparecen en el host del plugin. La barra lateral usa sus identificadores, títulos, relaciones y estados. Con Paseo 0.19 o posterior, al pulsar un nombre se abre su panel o se enfoca la pestaña existente. Los clientes anteriores abren la conversación principal.
 - Junto al nombre de cada subagente aparecen su modelo y nivel de razonamiento cuando están disponibles. Si Paseo omite estos datos para un subagente activo de Codex, el plugin consulta únicamente esos dos campos por identificador en la base de datos local de Codex (`~/.codex/state_5.sqlite` por defecto). No lee las conversaciones ni modifica la base de datos.
 - Solo puedes cambiar el nombre o quitar proyectos del host que ejecuta el plugin. El nombre nuevo aparece en todo Paseo. Los ajustes del proyecto están disponibles en la aplicación de escritorio y el navegador.
