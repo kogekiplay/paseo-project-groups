@@ -40,6 +40,7 @@ const en = {
     title: "Title",
     show: "Show",
     branch: "Branch",
+    pullRequests: "Pull requests",
     labels: "Labels",
     diff: "Diff stats",
     timestamp: "Last activity",
@@ -114,6 +115,15 @@ const en = {
     removedWithWorkspaces_one: "Project removed. {{count}} workspace archived.",
     removedWithWorkspaces_other: "Project removed. {{count}} workspaces archived.",
     removeFailed: "Couldn't remove the project. {{reason}}",
+  },
+  checks: {
+    passed: "passed", passedAccessible: "Checks passed",
+    failed: "failed", failedAccessible: "Checks failed",
+    running: "running", runningAccessible: "Checks running",
+  },
+  pr: {
+    link: "Pull request #{{number}}",
+    merged: "Merged", closed: "Closed",
   },
   workspace: {
     open: "Open {{name}}",
@@ -321,6 +331,7 @@ const ko = {
     title: "제목",
     show: "표시 항목",
     branch: "브랜치",
+    pullRequests: "풀 리퀘스트",
     labels: "라벨",
     diff: "Diff 통계",
     timestamp: "마지막 활동",
@@ -387,6 +398,15 @@ const ko = {
     removed: "프로젝트를 제거했습니다.",
     removedWithWorkspaces_other: "프로젝트를 제거했습니다. 워크스페이스 {{count}}개를 보관했습니다.",
     removeFailed: "프로젝트를 제거하지 못했습니다. {{reason}}",
+  },
+  checks: {
+    passed: "통과", passedAccessible: "검사 통과",
+    failed: "실패", failedAccessible: "검사 실패",
+    running: "진행 중", runningAccessible: "검사 진행 중",
+  },
+  pr: {
+    link: "풀 리퀘스트 #{{number}}",
+    merged: "병합됨", closed: "닫힘",
   },
   workspace: {
     open: "{{name}} 열기",
@@ -587,6 +607,7 @@ const zhCN = {
     title: "标题",
     show: "显示",
     branch: "分支",
+    pullRequests: "拉取请求",
     labels: "标签",
     diff: "差异统计",
     timestamp: "最近活动",
@@ -651,6 +672,15 @@ const zhCN = {
     removed: "已移除项目",
     removedWithWorkspaces_other: "已移除项目，归档 {{count}} 个工作区",
     removeFailed: "项目移除失败。{{reason}}",
+  },
+  checks: {
+    passed: "通过", passedAccessible: "检查通过",
+    failed: "失败", failedAccessible: "检查失败",
+    running: "运行中", runningAccessible: "检查运行中",
+  },
+  pr: {
+    link: "Pull request #{{number}}",
+    merged: "已合并", closed: "已关闭",
   },
   workspace: {
     open: "打开{{name}}",
@@ -857,6 +887,7 @@ const es = {
     title: "Título",
     show: "Mostrar",
     branch: "Rama",
+    pullRequests: "Solicitudes de extracción",
     labels: "Etiquetas",
     diff: "Líneas modificadas",
     timestamp: "Última actividad",
@@ -931,6 +962,15 @@ const es = {
     removedWithWorkspaces_one: "Proyecto quitado. Se archivó {{count}} espacio de trabajo.",
     removedWithWorkspaces_other: "Proyecto quitado. Se archivaron {{count}} espacios de trabajo.",
     removeFailed: "No se pudo quitar el proyecto. {{reason}}",
+  },
+  checks: {
+    passed: "pasó", passedAccessible: "Comprobaciones superadas",
+    failed: "falló", failedAccessible: "Comprobaciones fallidas",
+    running: "en curso", runningAccessible: "Comprobaciones en curso",
+  },
+  pr: {
+    link: "Solicitud de extracción n.°{{number}}",
+    merged: "Fusionado", closed: "Cerrado",
   },
   workspace: {
     open: "Abrir {{name}}",
@@ -1098,7 +1138,16 @@ const es = {
   },
 };
 
-export const RESOURCES = { en, es, ko, "zh-CN": zhCN } as const;
+// Only the checks follow French for now. Other keys fall back to English.
+const fr = {
+  checks: {
+    passed: "réussies", passedAccessible: "Vérifications réussies",
+    failed: "en échec", failedAccessible: "Vérifications en échec",
+    running: "en cours", runningAccessible: "Vérifications en cours",
+  },
+};
+
+export const RESOURCES = { en, es, fr, ko, "zh-CN": zhCN } as const;
 export type Language = keyof typeof RESOURCES;
 
 /** For host-rendered labels (view and settings titles), which follow the app language. */
