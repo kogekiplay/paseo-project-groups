@@ -28,6 +28,47 @@ export const renameProjectRpc = defineRpc({
 });
 
 /**
+ * Adds a folder as a project through the plugin's local daemon connection, because the plugin SDK
+ * has no call to add a project. A missing folder comes back as `missing` and is created only when
+ * the user confirms with `create`. `serverId` names the host, which is always the plugin's own.
+ */
+export const addFolderRpc = defineRpc({
+  name: "project.add-folder",
+  input: z.object({ path: z.string().refine((path) => path.trim().length > 0), create: z.boolean() }),
+  output: z.discriminatedUnion("status", [
+    z.object({ status: z.literal("added"), serverId: z.string(), projectId: z.string() }),
+    z.object({ status: z.literal("missing"), path: z.string() }),
+    z.object({
+      status: z.literal("failed"),
+      /** `relative`: not a full path. `unsupported`: this Paseo has no such daemon call. */
+      code: z.enum(["relative", "unsupported", "daemon"]),
+      message: z.string().nullable(),
+    }),
+  ]),
+});
+
+/** Text the add-folder field takes as a path; anything else is a folder name to search for. */
+export function isFullPath(text: string): boolean {
+  return text.startsWith("/") || text === "~" || text.startsWith("~/");
+}
+
+/**
+ * Finds folders for the add-folder field. A name goes to the daemon's search, the same request as
+ * Paseo's own Open project field, which covers only the home folder. A full path lists the folders
+ * in it anywhere on the host, read by the plugin. `shown` puts `~` for the home folder.
+ * `supported` is false when a name cannot be searched because the daemon lacks the call.
+ */
+export const folderSuggestionsRpc = defineRpc({
+  name: "project.folder-suggestions",
+  input: z.object({ query: z.string() }),
+  output: z.object({
+    folders: z.array(z.object({ path: z.string(), shown: z.string() })),
+    error: z.string().nullable(),
+    supported: z.boolean(),
+  }),
+});
+
+/**
  * The daemon's own server id and project ids, read over the local daemon connection. Unlike the
  * client's project list, this answer is never partial: it fails instead.
  */

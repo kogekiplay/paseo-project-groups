@@ -11,6 +11,13 @@ export interface DaemonIcon {
   data: string;
 }
 
+/** The daemon's answer when it adds a folder as a project. */
+export interface DaemonProjectAnswer {
+  project: { projectId: string } | null;
+  error: string | null;
+  errorCode?: string | null;
+}
+
 /** Only the internal daemon operations that the plugin uses. */
 export interface LocalDaemon {
   connect(): Promise<void>;
@@ -30,6 +37,15 @@ export interface LocalDaemon {
   getProjectIcon(projectId: string): Promise<{ icon: DaemonIcon | null; error?: string | null }>;
   removeProject(projectId: string): Promise<{ removedWorkspaceIds?: readonly string[] }>;
   renameProject(projectId: string, customName: string | null): Promise<unknown>;
+  /** Optional because older daemons lack them. */
+  addProject?(cwd: string): Promise<DaemonProjectAnswer>;
+  createProjectDirectory?(input: { parentPath: string; name: string }): Promise<DaemonProjectAnswer>;
+  getDirectorySuggestions?(options: {
+    query: string;
+    includeDirectories?: boolean;
+    includeFiles?: boolean;
+    limit?: number;
+  }): Promise<{ entries?: readonly { path: string; kind: string }[]; error?: string | null }>;
   listWorkspaceLabels(): Promise<{ labels: readonly { name: string; color: string }[] }>;
   clearWorkspaceAttention(workspaceId: string): Promise<void>;
   markWorkspaceUnread(workspaceId: string): Promise<void>;
