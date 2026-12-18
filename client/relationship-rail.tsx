@@ -52,6 +52,8 @@ export const LANE_STEP = 8;
 export const MAX_LANES = 3;
 export const RAIL_RADIUS = 4;
 export const RAIL_ELBOW_INSET = 17;
+const ACTIVE_PARENT_HALO_SIZE = 9.5;
+export const RAIL_CONTENT_INSET = Math.ceil(RAIL_ELBOW_INSET - 1 + ACTIVE_PARENT_HALO_SIZE / 2) + 1;
 
 const LANE_GAP = 6;
 const EPSILON = 0.5;
@@ -688,7 +690,7 @@ function railStyleTokens(baseHex: string, tone: RailTone) {
       parentDotColor: baseHex,
       parentHaloColor: withAlpha(baseHex, 0.22),
       parentDotSize: 6.5,
-      parentHaloSize: 9.5,
+      parentHaloSize: ACTIVE_PARENT_HALO_SIZE,
       childDotColor: baseHex,
       childDotSize: 4.5,
     };

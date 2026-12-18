@@ -19,6 +19,7 @@ import { isDark, LabelChip, labelKey, useLabelCatalog } from "./labels";
 import { compactTimeAgo, compareManual, compareWorkspaceTimes, mostUrgent } from "./model";
 import { usePullRequest, type CheckSummary, type PullRequest } from "./pull-requests";
 import { ProjectIcon } from "./project-icon";
+import { RAIL_CONTENT_INSET } from "./relationship-rail";
 import { isPet, RunningSpinner } from "./running-spinner";
 import { sidebarNavProps } from "./web";
 import type { ProjectGroup } from "../shared/settings";
@@ -51,6 +52,9 @@ export function useWorkspaceOrderBy(projectKey: string) {
       ? compareManual(saved)
       : compareWorkspaceTimes(look.workspaceSort);
 }
+
+const ROUNDED_INSET = 4;
+const PET_OVERHANG = 11;
 
 export function rowStyles(theme: Theme, look: Look) {
   return {
@@ -115,7 +119,7 @@ export function rowStyles(theme: Theme, look: Look) {
     },
     // The border token is the closest plugin token to the app's own selected-row fill.
     selected: { backgroundColor: theme.colors.border },
-    rounded: { borderRadius: 6, marginHorizontal: 4 },
+    rounded: { borderRadius: 6, marginHorizontal: ROUNDED_INSET },
   };
 }
 
@@ -581,16 +585,24 @@ export function statusSlotWidth(runningIndicator: Look["runningIndicator"]): num
   return isPet(runningIndicator) ? 22 : 12;
 }
 
-export function StatusDot({ color, running = false, theme, inTree = false }: {
+/** Negative left pull for a pet slot, bounded by the free horizontal room before the rail. */
+export function petLeftMargin(availableLeft: number): number {
+  const pull = Math.max(0, Math.min(PET_OVERHANG, Math.floor(availableLeft)));
+  return pull === 0 ? 0 : -pull;
+}
+
+export function StatusDot({ color, running = false, theme, inTree = false, leftRoom = PET_OVERHANG }: {
   color: string;
   running?: boolean;
   theme: Theme;
   inTree?: boolean;
+  leftRoom?: number;
 }) {
   const { runningIndicator, runningColor } = useLook();
-  // Use the existing indent in project rows. Tree rows need the indent for their guides.
+  // Use the existing indent in project rows, clamped so pets stay clear of relationship rail dots.
+  // Tree rows need the indent for their guides.
   const slot = isPet(runningIndicator)
-    ? { width: statusSlotWidth(runningIndicator), marginLeft: inTree ? 0 : -11, marginRight: 1 }
+    ? { width: statusSlotWidth(runningIndicator), marginLeft: inTree ? 0 : petLeftMargin(leftRoom), marginRight: 1 }
     : { width: statusSlotWidth(runningIndicator) };
   return (
     <View
@@ -881,7 +893,14 @@ export function WorkspaceRow({
         active ? styles.selected : relation?.highlighted && { backgroundColor: view.theme.colors.surface1 },
       ]}
     >
-      {look.showStatusDots ? <StatusDot theme={view.theme} color={color} running={workspace.indicator === "running"} /> : null}
+      {look.showStatusDots ? (
+        <StatusDot
+          theme={view.theme}
+          color={color}
+          running={workspace.indicator === "running"}
+          leftRoom={look.showRelations ? ROUNDED_INSET + indent - RAIL_CONTENT_INSET : undefined}
+        />
+      ) : null}
       <View style={{ flex: 1, minWidth: 0, paddingVertical: meta ? 3 : 0 }}>
         <Text
           selectable={false}

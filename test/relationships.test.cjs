@@ -2809,3 +2809,269 @@ test("multi-root root selection keeps openWorkspace and cross-workspace child cl
     assert.equal(harness.openedAgents.some((agent) => agent.key === refs.rootA.key), false);
   }
 });
+
+function measureRowVsRail(renderer, StatusDot, rowLabel, { expectDotCheck = false } = {}) {
+  const contentView = renderer.root.findByType("ScrollView").children[0];
+  const gutterExtra = flattenStyle(contentView.props.style).paddingLeft ?? 0;
+  assert.ok(gutterExtra > 0, `${rowLabel}: visible cross-workspace rail reserves left gutter`);
+
+  const railOverlay = renderer.root.findByProps({ accessibilityElementsHidden: true, pointerEvents: "none" });
+  const parentHalo = railOverlay.findByProps({ testID: "rail-parent-halo" });
+  const parentNode = railOverlay.findByProps({ testID: "rail-parent-node" });
+  const childNodes = railOverlay.findAllByProps({ testID: "rail-child-node" });
+  assert.ok(childNodes.length > 0, `${rowLabel}: rail renders child terminal dots`);
+
+  const haloRight = parentHalo.props.style.left + parentHalo.props.style.width;
+  const parentRight = parentNode.props.style.left + parentNode.props.style.width;
+  const maxChildRight = Math.max(...childNodes.map((node) => node.props.style.left + node.props.style.width));
+
+  const row = renderer.root.findByProps({ accessibilityLabel: rowLabel, accessibilityRole: "button" });
+  const rowStyle = flattenStyle(row.props.style);
+  const dot = row.findByType(StatusDot);
+  const slotView = dot.children[0];
+  const slotStyle = flattenStyle(slotView.props.style);
+  const slotLeft =
+    gutterExtra +
+    (rowStyle.marginHorizontal ?? 0) +
+    (rowStyle.paddingLeft ?? 0) +
+    (slotStyle.marginLeft ?? 0);
+
+  assert.ok(
+    slotLeft > haloRight,
+    `${rowLabel}: StatusDot slot left (${slotLeft}) must clear rail-parent-halo right (${haloRight})`,
+  );
+  assert.ok(
+    slotLeft > parentRight,
+    `${rowLabel}: StatusDot slot left (${slotLeft}) must clear rail-parent-node right (${parentRight})`,
+  );
+  assert.ok(
+    slotLeft > maxChildRight,
+    `${rowLabel}: StatusDot slot left (${slotLeft}) must clear rail-child-node right (${maxChildRight})`,
+  );
+
+  if (expectDotCheck) {
+    const innerDotStyle = flattenStyle(slotView.children[0].props.style);
+    assert.equal(innerDotStyle.width, 6, `${rowLabel}: non-running status dot is 6px wide`);
+    const innerDotLeft = slotLeft + (slotStyle.width - innerDotStyle.width) / 2;
+    assert.ok(
+      innerDotLeft > haloRight,
+      `${rowLabel}: non-running 6px dot left (${innerDotLeft}) must clear rail-parent-halo right (${haloRight})`,
+    );
+  }
+  return { gutterExtra, haloRight, parentRight, maxChildRight, slotLeft, slotStyle };
+}
+
+test("pinned workspaces clear relationship rail dots and halos for all pet indicators (parent, child, and non-running)", async (t) => {
+  for (const pet of ["cat", "dog", "rabbit"]) {
+    // 1) Pinned row as relationship rail parent (running pet).
+    {
+      const data = sampleCrossProjectData();
+      data.workspaces[0] = {
+        ...data.workspaces[0],
+        pinnedAt: "2026-01-05T00:00:00Z",
+        indicator: "running",
+        indicatorLabel: "运行中",
+        status: "running",
+      };
+      data.agents[0] = { ...data.agents[0], status: "running" };
+      const harness = makeHarness({
+        projects: data.projects,
+        workspaces: data.workspaces,
+        agents: data.agents,
+        groups: data.groups,
+        appearance: { runningIndicator: pet, showRelations: true, showPinned: true },
+        activeAgent: data.refs.aCli,
+        activeWorkspace: data.refs.wCli,
+      });
+      const renderer = harness.mount();
+      t.after(() => harness.unmount());
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      const { StatusDot } = harness.load("client/rows.tsx");
+      measureRowVsRail(renderer, StatusDot, "打开MOM CLI，运行中");
+    }
+
+    // 2) Pinned row as relationship rail child (running pet).
+    {
+      const data = sampleCrossProjectData();
+      data.workspaces[2] = {
+        ...data.workspaces[2],
+        pinnedAt: "2026-01-05T00:00:00Z",
+      };
+      const harness = makeHarness({
+        projects: data.projects,
+        workspaces: data.workspaces,
+        agents: data.agents,
+        groups: data.groups,
+        appearance: { runningIndicator: pet, showRelations: true, showPinned: true },
+        activeAgent: data.refs.aPerm,
+        activeWorkspace: data.refs.wPerm,
+      });
+      const renderer = harness.mount();
+      t.after(() => harness.unmount());
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      const { StatusDot } = harness.load("client/rows.tsx");
+      measureRowVsRail(renderer, StatusDot, "打开MOM 权限工作台，运行中");
+    }
+  }
+
+  // 3) Pinned row in pet mode when non-running (e.g. attention): 6px status dot also clears rail parent halo.
+  {
+    const data = sampleCrossProjectData();
+    data.workspaces[0] = {
+      ...data.workspaces[0],
+      pinnedAt: "2026-01-05T00:00:00Z",
+      indicator: "attention",
+      indicatorLabel: null,
+      status: "idle",
+    };
+    const harness = makeHarness({
+      projects: data.projects,
+      workspaces: data.workspaces,
+      agents: data.agents,
+      groups: data.groups,
+      appearance: { runningIndicator: "cat", showRelations: true, showPinned: true },
+      activeAgent: data.refs.aCli,
+      activeWorkspace: data.refs.wCli,
+    });
+    const renderer = harness.mount();
+    t.after(() => harness.unmount());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    const { StatusDot } = harness.load("client/rows.tsx");
+    measureRowVsRail(renderer, StatusDot, "打开MOM CLI", { expectDotCheck: true });
+  }
+});
+
+test("narrow-indent project workspace rows clear relationship rail dots in pet mode while normal and wide keep -11px pull", async (t) => {
+  // Narrow indent clears the active rail parent halo & dots.
+  {
+    const data = sampleCrossProjectData();
+    data.workspaces[0] = {
+      ...data.workspaces[0],
+      indicator: "running",
+      indicatorLabel: "运行中",
+      status: "running",
+    };
+    data.agents[0] = { ...data.agents[0], status: "running" };
+    const harness = makeHarness({
+      projects: data.projects,
+      workspaces: data.workspaces,
+      agents: data.agents,
+      groups: data.groups,
+      appearance: { indent: "narrow", runningIndicator: "cat", showRelations: true },
+      activeAgent: data.refs.aCli,
+      activeWorkspace: data.refs.wCli,
+    });
+    const renderer = harness.mount();
+    t.after(() => harness.unmount());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    const { StatusDot } = harness.load("client/rows.tsx");
+    measureRowVsRail(renderer, StatusDot, "打开MOM CLI，运行中");
+    measureRowVsRail(renderer, StatusDot, "打开MOM 权限工作台，运行中");
+  }
+
+  // Normal and wide indents preserve the -11px pet overhang so title alignment stays unchanged.
+  for (const indent of ["normal", "wide"]) {
+    const data = sampleCrossProjectData();
+    const harness = makeHarness({
+      projects: data.projects,
+      workspaces: data.workspaces,
+      agents: data.agents,
+      groups: data.groups,
+      appearance: { indent, runningIndicator: "cat", showRelations: true },
+      activeAgent: data.refs.aCli,
+      activeWorkspace: data.refs.wCli,
+    });
+    const renderer = harness.mount();
+    t.after(() => harness.unmount());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    const { StatusDot } = harness.load("client/rows.tsx");
+    const parentResult = measureRowVsRail(renderer, StatusDot, "打开MOM CLI");
+    const childResult = measureRowVsRail(renderer, StatusDot, "打开MOM 权限工作台，运行中");
+    assert.equal(parentResult.slotStyle.marginLeft, -11, `indent=${indent} parent row keeps -11px pull`);
+    assert.equal(childResult.slotStyle.marginLeft, -11, `indent=${indent} child row keeps -11px pull`);
+  }
+});
+
+test("when showRelations is off, pinned and narrow rows keep full -11px pet overhang without reserving a rail gutter", async (t) => {
+  const slotMarginLeft = (renderer, StatusDot, rowLabel) => {
+    const row = renderer.root.findByProps({ accessibilityLabel: rowLabel, accessibilityRole: "button" });
+    const dot = row.findByType(StatusDot);
+    return flattenStyle(dot.children[0].props.style).marginLeft ?? 0;
+  };
+
+  // 1) Pinned rows (non-running and running) keep -11px pull when showRelations is false.
+  {
+    const data = sampleCrossProjectData();
+    data.workspaces[0] = { ...data.workspaces[0], pinnedAt: "2026-01-05T00:00:00Z" };
+    data.workspaces[2] = { ...data.workspaces[2], pinnedAt: "2026-01-06T00:00:00Z" };
+    const harness = makeHarness({
+      projects: data.projects,
+      workspaces: data.workspaces,
+      agents: data.agents,
+      groups: data.groups,
+      appearance: { runningIndicator: "cat", showRelations: false, showPinned: true },
+      activeAgent: data.refs.aCli,
+      activeWorkspace: data.refs.wCli,
+    });
+    const renderer = harness.mount();
+    t.after(() => harness.unmount());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    const contentView = renderer.root.findByType("ScrollView").children[0];
+    const gutterExtra = flattenStyle(contentView.props.style).paddingLeft ?? 0;
+    assert.equal(gutterExtra, 0, "showRelations: false renders no relationship rail gutter");
+    assert.equal(
+      renderer.root.findAllByProps({ accessibilityElementsHidden: true, pointerEvents: "none" }).length,
+      0,
+      "showRelations: false mounts no relationship rail overlay",
+    );
+
+    const { StatusDot } = harness.load("client/rows.tsx");
+    assert.equal(slotMarginLeft(renderer, StatusDot, "打开MOM CLI"), -11, "pinned non-running row keeps -11px pull");
+    assert.equal(slotMarginLeft(renderer, StatusDot, "打开MOM 权限工作台，运行中"), -11, "pinned running row keeps -11px pull");
+  }
+
+  // 2) Narrow-indent project workspace rows (non-running and running) keep -11px pull when showRelations is false.
+  {
+    const data = sampleCrossProjectData();
+    const harness = makeHarness({
+      projects: data.projects,
+      workspaces: data.workspaces,
+      agents: data.agents,
+      groups: data.groups,
+      appearance: { indent: "narrow", runningIndicator: "cat", showRelations: false },
+      activeAgent: data.refs.aCli,
+      activeWorkspace: data.refs.wCli,
+    });
+    const renderer = harness.mount();
+    t.after(() => harness.unmount());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    const contentView = renderer.root.findByType("ScrollView").children[0];
+    const gutterExtra = flattenStyle(contentView.props.style).paddingLeft ?? 0;
+    assert.equal(gutterExtra, 0, "narrow showRelations: false renders no relationship rail gutter");
+    assert.equal(
+      renderer.root.findAllByProps({ accessibilityElementsHidden: true, pointerEvents: "none" }).length,
+      0,
+      "narrow showRelations: false mounts no relationship rail overlay",
+    );
+
+    const { StatusDot } = harness.load("client/rows.tsx");
+    assert.equal(slotMarginLeft(renderer, StatusDot, "打开MOM CLI"), -11, "narrow non-running row keeps -11px pull");
+    assert.equal(slotMarginLeft(renderer, StatusDot, "打开MOM 权限工作台，运行中"), -11, "narrow running row keeps -11px pull");
+  }
+});

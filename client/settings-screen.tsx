@@ -26,7 +26,7 @@ import {
 } from "../shared/settings";
 import { PALETTE, Swatch } from "./decor";
 import { useT } from "./i18n";
-import { LANE_STEP, RAIL_ELBOW_INSET, RelationshipRail } from "./relationship-rail";
+import { LANE_STEP, RAIL_CONTENT_INSET, RAIL_ELBOW_INSET, RelationshipRail } from "./relationship-rail";
 import { DEFAULT_APPEARANCE, LookContext, lookFrom, useLook } from "./look";
 import { SubagentLine } from "./relationships";
 import { Badged, HostTag, PullRequestDetails, rowStyles, StatusDot, TabDisclosure, workspaceRowHeight } from "./rows";
@@ -234,7 +234,14 @@ function LinePreview({ theme, compact }: { theme: Theme; compact: boolean }) {
   const indent = look.showRelations ? LANE_STEP + RAIL_ELBOW_INSET + 14 : 14;
   const sample = (name: string) => (
     <View style={[styles.row, { height: look.row, paddingLeft: indent }]}>
-      {look.showStatusDots && <StatusDot theme={theme} color={theme.colors.accent} running />}
+      {look.showStatusDots && (
+        <StatusDot
+          theme={theme}
+          color={theme.colors.accent}
+          running
+          leftRoom={look.showRelations ? indent - (LANE_STEP + RAIL_CONTENT_INSET) : undefined}
+        />
+      )}
       <Text numberOfLines={1} style={styles.workspaceName}>{name}</Text>
     </View>
   );

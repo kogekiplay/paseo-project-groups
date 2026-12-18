@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const React = require("react");
 const { act, create } = require("react-test-renderer");
-const { createLoader, makeHarness, ref, theme } = require("./helpers/loader.cjs");
+const { createLoader, flattenStyle, makeHarness, ref, theme } = require("./helpers/loader.cjs");
 
 const { PETS } = createLoader()("client/running-pets.ts");
 function petsIn(root) {
@@ -227,7 +227,7 @@ function settingsScreen(t, initial, compact = false) {
   t.after(() => act(() => renderer.unmount()));
   const preview = () => renderer.root.findByProps({ title: "Preview" });
   const press = (label) => act(() => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress());
-  return { renderer, saves, preview, press };
+  return { renderer, saves, preview, press, load };
 }
 
 test("all five marks are one tap away and both preview sizes follow the selection", async (t) => {
@@ -392,4 +392,55 @@ test("line choices update both examples, persist independently of running color,
   assert.equal(example().borderLeftWidth, 2);
   await act(async () => {});
   assert.equal(saves.at(-1).language, "en");
+});
+
+test("LinePreview keeps pet status slots clear of the relationship rail halo when relations are enabled", (t) => {
+  const { renderer, preview, press, load } = settingsScreen(t, {
+    runningIndicator: "cat",
+    showRelations: true,
+    language: "en",
+  });
+  press("Lines");
+
+  const { StatusDot } = load("client/rows.tsx");
+  const parentHalo = preview().findByProps({ testID: "rail-parent-halo" });
+  const parentNode = preview().findByProps({ testID: "rail-parent-node" });
+  const childNode = preview().findByProps({ testID: "rail-child-node" });
+  const haloRight = parentHalo.props.style.left + parentHalo.props.style.width;
+  const parentRight = parentNode.props.style.left + parentNode.props.style.width;
+  const childRight = childNode.props.style.left + childNode.props.style.width;
+
+  const sampleDots = preview().findAllByType(StatusDot).filter((dot) => !dot.props.inTree);
+  assert.equal(sampleDots.length, 2, "LinePreview renders two workspace sample rows");
+  for (const dot of sampleDots) {
+    const rowStyle = flattenStyle(dot.parent.props.style);
+    const slotStyle = flattenStyle(dot.children[0].props.style);
+    const slotLeft = (rowStyle.marginHorizontal ?? 0) + (rowStyle.paddingLeft ?? 0) + (slotStyle.marginLeft ?? 0);
+    assert.ok(slotLeft > haloRight, `LinePreview StatusDot left (${slotLeft}) must clear rail-parent-halo right (${haloRight})`);
+    assert.ok(slotLeft > parentRight, `LinePreview StatusDot left (${slotLeft}) must clear rail-parent-node right (${parentRight})`);
+    assert.ok(slotLeft > childRight, `LinePreview StatusDot left (${slotLeft}) must clear rail-child-node right (${childRight})`);
+  }
+
+  // Turning off relations restores the default -11px pet overhang.
+  act(() => renderer.root.findByProps({ label: "Lines between workspaces" }).props.onValueChange(false));
+  const offDots = preview().findAllByType(StatusDot).filter((dot) => !dot.props.inTree);
+  assert.equal(offDots.length, 2);
+  for (const dot of offDots) {
+    assert.equal(flattenStyle(dot.children[0].props.style).marginLeft, -11);
+  }
+});
+
+test("petLeftMargin clamps available left room without returning -0", () => {
+  const { petLeftMargin } = createLoader()("client/rows.tsx");
+  assert.equal(typeof petLeftMargin, "function", "petLeftMargin is exported from client/rows.tsx");
+  assert.ok(Object.is(petLeftMargin(-5), 0), "negative room clamps to +0");
+  assert.ok(Object.is(petLeftMargin(-0.5), 0), "negative fraction clamps to +0");
+  assert.ok(Object.is(petLeftMargin(0), 0), "zero room returns +0, not -0");
+  assert.ok(Object.is(petLeftMargin(0.9), 0), "fractional room < 1 floors to +0, not -0");
+  assert.equal(petLeftMargin(1), -1);
+  assert.equal(petLeftMargin(8.7), -8, "fractional room floors down before negating");
+  assert.equal(petLeftMargin(10.9), -10);
+  assert.equal(petLeftMargin(11), -11);
+  assert.equal(petLeftMargin(18), -11, "room above 11 caps at -11");
+  assert.equal(petLeftMargin(100), -11);
 });
