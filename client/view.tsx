@@ -701,6 +701,7 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
     return seen.sort((left, right) => rank(left) - rank(right));
   }, [hosts, order]);
   const multiHost = hostIds.length > 1;
+  const hasMultipleHosts = multiHost || hosts.length > 1;
   const hostLabel = useCallback(
     (id: string) => hosts.find((host) => host.serverId === id)?.label || id,
     [hosts],
@@ -1302,23 +1303,28 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
     },
     [archiveAgentNow],
   );
-  // Ask once a project menu or a group's + list opens, again on the next opening if it failed. In the
-  // desktop app ask ahead for both hosts Browse depends on, so that it does not appear late.
+  // Ask once a project menu or a group's + list opens, or when an empty multi-host sidebar needs
+  // to name where groups are saved, again on the next opening if it failed. In the desktop app ask
+  // ahead for both hosts Browse depends on, so that it does not appear late.
   const projectMenuOpen =
     dialog?.kind === "project" || dialog?.kind === "new-workspace" || dialog?.kind === "add-folder";
   const pluginHostKnown = typeof pluginHost === "string";
   const askAhead = hasFolderWindow();
+  const needsEmptyHostHint = groupsState.status === "ready" && hasMultipleHosts && groups.length === 0;
   useEffect(() => {
     if (askAhead) void localHost();
   }, [askAhead]);
   useEffect(() => {
-    if (!(projectMenuOpen || askAhead) || pluginHostKnown) return;
+    if (!(projectMenuOpen || askAhead || needsEmptyHostHint) || pluginHostKnown) return;
     // The first answer counts, also when a menu opened while it was on its way.
     projectIdsCall({}).then(
-      (daemon) => setPluginHost(daemon.serverId),
+      (daemon) => {
+        const serverId = typeof daemon?.serverId === "string" && daemon.serverId ? daemon.serverId : null;
+        setPluginHost((known) => known ?? serverId);
+      },
       () => setPluginHost((known) => known ?? null),
     );
-  }, [askAhead, pluginHostKnown, projectIdsCall, projectMenuOpen]);
+  }, [askAhead, needsEmptyHostHint, pluginHostKnown, projectIdsCall, projectMenuOpen]);
 
   const startProjectRename = useCallback((reference: ProjectRef, name: string) => {
     setDialog(null);
@@ -1705,6 +1711,11 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
                   {groups.length === 0 ? (
                     <View style={{ paddingHorizontal: 12, paddingTop: 10 }}>
                       <Text style={styles.detail}>{t("sidebar.emptyHint")}</Text>
+                      {hasMultipleHosts && typeof pluginHost === "string" ? (
+                        <Text style={[styles.detail, { marginTop: 6 }]}>
+                          {t("sidebar.emptyHostHint", { host: hostLabel(pluginHost) })}
+                        </Text>
+                      ) : null}
                     </View>
                   ) : null}
 

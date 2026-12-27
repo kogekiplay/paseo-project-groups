@@ -1,4 +1,4 @@
-import { useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useHosts, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
   Icon,
   SettingsAction,
@@ -401,13 +401,16 @@ function Preview({ values, theme, compact, touch, showTabs }: {
   );
 }
 
-export function AppearanceSettings({ theme, layout }: PluginSurfaceProps) {
+export function AppearanceSettings({ theme, layout, host }: PluginSurfaceProps) {
   const [tab, setTab] = useState<Tab>("activity");
   const [resetting, setResetting] = useState(false);
   const compact = layout.compact;
   // The preview shows the rows of the sidebar on this device.
   const touch = !canHover(layout);
   const appText = appFontSize(theme);
+  const hosts = useHosts();
+  const hostName =
+    host?.label || (host?.id ? hosts.find((entry) => entry.serverId === host.id)?.label || host.id : null);
   const settings = useSettings(appearanceDocument);
   const saver = useSettingsSaver(settings);
   const t = useT();
@@ -670,6 +673,11 @@ export function AppearanceSettings({ theme, layout }: PluginSurfaceProps) {
             onPress={() => setResetting(true)}
           />
         </SettingsCard>
+        {hosts.length > 1 && hostName ? (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>
+            {t("settings.groupsHostHint", { host: hostName })}
+          </Text>
+        ) : null}
       </SettingsSection>
       {resetting ? (
         <ResetAppearanceDialog
