@@ -29,7 +29,7 @@ import { useT } from "./i18n";
 import { LabelChip } from "./labels";
 import { useLook, useViewActions, type Look } from "./look";
 import { compareWorkspaceTimes, placeManually } from "./model";
-import { lookupModel, useModelCatalog, type ModelCatalog } from "./models";
+import { lookupModel, useModelCatalog, type IndexedModel, type ModelCatalog } from "./models";
 import { activeFamily, relationshipRows, type AgentRelationships, type RelationshipRow, type RelationshipFamily } from "./relationship-model";
 import { RelationshipRail, familyColor, type RailSegment } from "./relationship-rail";
 import { agentIndicator, type Indicator } from "./model";
@@ -413,6 +413,20 @@ const modelName = (id: string) =>
         `${capitalized(family)} ${major}${minor ? "." + minor : ""}${long ? " 1M" : ""}`);
 const EFFORT_NAMES: Record<string, string> = { xhigh: "Extra High", ultracode: "Ultra Code" };
 
+/** Codex's label for gpt-6.3-astra is "GPT-6.3-Astra": the id again, so our own format is used. */
+const repeatsId = (label: string, id: string) => label.toLowerCase() === id.toLowerCase();
+
+function nameOf(model: string, entry: IndexedModel | undefined): string {
+  if (!entry) return modelName(model);
+  const own = modelName(entry.id);
+  return own !== entry.id && repeatsId(entry.label, entry.id) ? own : entry.label;
+}
+
+function effortOf(effort: string, entry: IndexedModel | undefined): string {
+  const label = entry?.thinking.get(effort);
+  return label && !repeatsId(label, effort) ? label : EFFORT_NAMES[effort] ?? capitalized(effort);
+}
+
 /** Never infer a worker's settings from its parent. Keep provider subtitles intact. */
 function modelLabel(
   item: {
@@ -426,20 +440,7 @@ function modelLabel(
   const model = item.model?.trim();
   const effort = item.thinkingOptionId?.trim();
   const entry = model ? lookupModel(catalog, model, item.provider) : undefined;
-  const name = model
-    ? entry
-      ? entry.label === entry.id
-        ? modelName(entry.label)
-        : entry.label
-      : modelName(model)
-    : undefined;
-  const catalogEffort = effort ? entry?.thinking.get(effort) : undefined;
-  const thinking = effort
-    ? catalogEffort && catalogEffort !== effort
-      ? catalogEffort
-      : EFFORT_NAMES[effort] ?? capitalized(effort)
-    : undefined;
-  const parts = [name, thinking];
+  const parts = [model && nameOf(model, entry), effort && effortOf(effort, entry)];
   return parts.filter(Boolean).join(" · ") || item.subtitle?.trim() || undefined;
 }
 

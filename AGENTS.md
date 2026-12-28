@@ -27,7 +27,8 @@ contributor's own setup and is never committed.
 - `client/drag.tsx` + `client/hit.ts`: drag and drop and drop targets.
 - `client/store.ts`: values that change often (drop target, hovered family). Only their readers draw again.
 - `client/relationship-model.ts`, `client/relationships.tsx`, `client/relationship-rail.tsx`:
-  parent and child agents, By relation rows and lines.
+  parent and child agents, By relation rows and lines. `client/models.ts`: model and effort names
+  from Paseo's model list.
 - `client/display-menu.tsx`, `client/look.tsx`: display options. `client/settings-screen.tsx`:
   appearance settings page.
 - `client/dialogs.tsx`, `client/decor.tsx`, `client/labels.tsx`: menus, colors and icons, labels.

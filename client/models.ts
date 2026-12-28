@@ -76,8 +76,9 @@ export function lookupModel(
 }
 
 /**
- * A host's model and thinking labels from the provider snapshot. Polls briefly while enabled
- * providers are still warming up, then relies on React Query's cache.
+ * A host's model and thinking labels from the provider snapshot. While enabled providers are
+ * still loading it asks every 2 seconds, and every 10 once the session has read the list 8 times:
+ * a provider can load again at any time, and its names must come back without a click.
  */
 export function useModelCatalog(hostId: string | undefined): ModelCatalog {
   const read = useRpc(modelCatalogRpc);
@@ -87,7 +88,7 @@ export function useModelCatalog(hostId: string | undefined): ModelCatalog {
     enabled: Boolean(hostId),
     staleTime: 60_000,
     refetchInterval: (current) =>
-      current.state.data?.loading && (current.state.dataUpdateCount ?? 0) < 8 ? 2_000 : false,
+      current.state.data?.loading ? (current.state.dataUpdateCount < 8 ? 2_000 : 10_000) : false,
     retry: 1,
   });
   return cachedCatalog(query.data?.models);

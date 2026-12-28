@@ -336,6 +336,15 @@ test("provider isolation, raw-id echo preservation, conflict priority and null c
       label: "gpt-6.2-sol",
       thinkingOptions: [{ id: "xhigh", label: "xhigh" }],
     },
+    // The id again in other letters, as Codex and Pi send it: the format above stays.
+    {
+      provider: "codex",
+      id: "gpt-6.3-astra",
+      label: "GPT-6.3-Astra",
+      thinkingOptions: [{ id: "xhigh", label: "XHigh" }],
+    },
+    // An id we have no format for: the label's letters are better than the raw id.
+    { provider: "codex", id: "deepseek-v4", label: "DeepSeek-V4" },
     // Different provider owns codex/gpt-6.3-astra; another known provider must not match it.
     { provider: "magpie", id: "codex/gpt-6.3-astra", label: "GPT-6.3 Astra · ChatGPT" },
   ];
@@ -365,6 +374,8 @@ test("provider isolation, raw-id echo preservation, conflict priority and null c
       child("iso", "Isolated provider", "other", "codex/gpt-6.3-astra", "high"),
       child("iso-fmt", "Isolated fallback", "other", "gpt-6.2-sol", "xhigh"),
       child("echo", "Echo entry", "codex", "gpt-6.2-sol", "xhigh"),
+      child("case", "Case echo", "codex", "gpt-6.3-astra", "xhigh"),
+      child("case-only", "Case label", "codex", "deepseek-v4", "high"),
       child("conflict", "Conflict winner", "magpie", "shared-id", "high"),
     ],
   });
@@ -375,6 +386,8 @@ test("provider isolation, raw-id echo preservation, conflict priority and null c
     ["Isolated provider", "codex/gpt-6.3-astra · High"],
     ["Isolated fallback", "GPT-6.2 Sol · Extra High"],
     ["Echo entry", "GPT-6.2 Sol · Extra High"],
+    ["Case echo", "GPT-6.3 Astra · Extra High"],
+    ["Case label", "DeepSeek-V4 · High"],
     ["Conflict winner", "Friendly Shared · High"],
   ]) {
     const row = renderer.root.findByProps({ accessibilityRole: "button", accessibilityLabel: `Open ${title}` });
@@ -496,8 +509,8 @@ test("useModelCatalog polls every 2s while loading and stops as soon as loading 
   assert.equal(requests().length, 0, "polling stops immediately once loading is false");
 });
 
-test("useModelCatalog caps polling after 8 updates when loading stays true", async (t) => {
-  const { show, answerNext, tick, requests } = mountModelCatalog(t);
+test("useModelCatalog polls every 10s after 8 updates, until loading becomes false", async (t) => {
+  const { show, answerNext, tick, requests, lookup } = mountModelCatalog(t);
   const neon = { provider: "antigravity", id: "gemini-4-neon", label: "Gemini Neon" };
 
   await show("host-a");
@@ -506,8 +519,14 @@ test("useModelCatalog caps polling after 8 updates when loading stays true", asy
     await answerNext([neon], true);
     if (update < 8) await tick(2_000);
   }
-  await tick(20_000);
-  assert.equal(requests().length, 0, "polling stops after 8 updates");
+  await tick(9_999);
+  assert.equal(requests().length, 0, "polling slows down after 8 updates");
+  await tick(1);
+  assert.equal(requests().length, 1, "a provider that loads late in a session still gets its names");
+  await answerNext([neon, { provider: "magpie", id: "codex/gpt-6.3-astra", label: "GPT-6.3 Astra · ChatGPT" }]);
+  assert.equal(lookup("codex/gpt-6.3-astra", "magpie")?.label, "GPT-6.3 Astra · ChatGPT");
+  await tick(60_000);
+  assert.equal(requests().length, 0, "polling stops once loading is false");
 });
 
 test("useModelCatalog does not query when hostId is undefined", async (t) => {
