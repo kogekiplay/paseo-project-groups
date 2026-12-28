@@ -29,6 +29,7 @@ import { useT } from "./i18n";
 import { LabelChip } from "./labels";
 import { useLook, useViewActions, type Look } from "./look";
 import { compareWorkspaceTimes, placeManually } from "./model";
+import { lookupModel, useModelCatalog, type ModelCatalog } from "./models";
 import { activeFamily, relationshipRows, type AgentRelationships, type RelationshipRow, type RelationshipFamily } from "./relationship-model";
 import { RelationshipRail, familyColor, type RailSegment } from "./relationship-rail";
 import { agentIndicator, type Indicator } from "./model";
@@ -413,14 +414,32 @@ const modelName = (id: string) =>
 const EFFORT_NAMES: Record<string, string> = { xhigh: "Extra High", ultracode: "Ultra Code" };
 
 /** Never infer a worker's settings from its parent. Keep provider subtitles intact. */
-function modelLabel(item: {
-  model?: string | null;
-  thinkingOptionId?: string | null;
-  subtitle?: string | null;
-}): string | undefined {
+function modelLabel(
+  item: {
+    provider?: string | null;
+    model?: string | null;
+    thinkingOptionId?: string | null;
+    subtitle?: string | null;
+  },
+  catalog?: ModelCatalog,
+): string | undefined {
   const model = item.model?.trim();
   const effort = item.thinkingOptionId?.trim();
-  const parts = [model && modelName(model), effort && (EFFORT_NAMES[effort] ?? capitalized(effort))];
+  const entry = model ? lookupModel(catalog, model, item.provider) : undefined;
+  const name = model
+    ? entry
+      ? entry.label === entry.id
+        ? modelName(entry.label)
+        : entry.label
+      : modelName(model)
+    : undefined;
+  const catalogEffort = effort ? entry?.thinking.get(effort) : undefined;
+  const thinking = effort
+    ? catalogEffort && catalogEffort !== effort
+      ? catalogEffort
+      : EFFORT_NAMES[effort] ?? capitalized(effort)
+    : undefined;
+  const parts = [name, thinking];
   return parts.filter(Boolean).join(" · ") || item.subtitle?.trim() || undefined;
 }
 
@@ -683,10 +702,14 @@ function AgentRow({
 }) {
   const info = useAgent(agent, (item) => ({
     title: item.title,
-    detail: item.parentAgent ? modelLabel(item) : undefined,
+    hasParent: Boolean(item.parentAgent),
+    provider: item.provider,
+    model: item.model,
+    thinkingOptionId: item.thinkingOptionId,
     workspace: item.workspace,
     indicator: agentIndicator(item),
   }));
+  const catalog = useModelCatalog(info?.hasParent && info.model ? agent.hostId : undefined);
   const highlighted = useHighlight(sidebar, (families) => isInFamilies(families, agent.key));
   const agentKeys = useMemo(() => [agent.key], [agent.key]);
   const actions = useLatest<AgentRowActions>({
@@ -695,6 +718,7 @@ function AgentRow({
     menu: () => (info ? sidebar.menu(info.workspace) : undefined),
   });
   if (!info) return null;
+  const detail = info.hasParent ? modelLabel(info, catalog) : undefined;
   const onlyAgent = (sidebar.model.byWorkspace.get(info.workspace.key)?.length ?? 0) === 1;
   return (
     <RelationAnchor agentKeys={agentKeys} sidebar={sidebar}>
@@ -703,7 +727,7 @@ function AgentRow({
         workspaceRef={info.workspace}
         onlyAgent={onlyAgent}
         title={info.title}
-        detail={info.detail}
+        detail={detail}
         indicator={info.indicator}
         active={isAgentSelected(sidebar, agent, onlyAgent ? info.workspace : undefined)}
         highlighted={highlighted}
@@ -737,10 +761,11 @@ function ProviderRow({ row, indent, sidebar, tree = false, stem = false }: {
   const t = useT();
   const { openSubagent } = useViewActions();
   const item = sidebar.model.providers.get(agent.key)!;
+  const catalog = useModelCatalog(item.model ? item.hostId : undefined);
   const kind = item.title?.trim();
   const task = item.description?.trim();
   // Some providers start the subtitle with the title. Do not show it twice.
-  const detail = modelLabel(item)?.split(" · ").filter((part, index) => index > 0 || part !== kind).join(" · ");
+  const detail = modelLabel(item, catalog)?.split(" · ").filter((part, index) => index > 0 || part !== kind).join(" · ");
   return (
     <RelationAnchor agentKeys={[agent.key]} sidebar={sidebar}>
       <SubagentLine
@@ -776,10 +801,14 @@ function WorkspaceTabRow({ row, indent, sidebar, anchored = true }: {
   const t = useT();
   const item = useAgent(agent, (snapshot) => ({
     title: snapshot.title,
-    detail: modelLabel(snapshot),
+    provider: snapshot.provider,
+    model: snapshot.model,
+    thinkingOptionId: snapshot.thinkingOptionId,
     indicator: agentIndicator(snapshot),
   }));
+  const catalog = useModelCatalog(item?.model ? agent.hostId : undefined);
   if (!item) return null;
+  const detail = modelLabel(item, catalog);
   const line = (
     <SubagentLine
       row={row}
@@ -788,7 +817,7 @@ function WorkspaceTabRow({ row, indent, sidebar, anchored = true }: {
       theme={theme}
       title={item.title?.trim() || t("relation.subagent")}
       indicator={item.indicator}
-      detail={item.detail}
+      detail={detail}
       selected={active.agent?.key === agent.key}
       action={{ key: agent.key, open: () => sidebar.open(agent) }}
     />

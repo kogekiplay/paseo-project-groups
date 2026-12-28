@@ -8,6 +8,7 @@ import {
   folderSuggestionsRpc,
   labelCatalogRpc,
   markWorkspaceRpc,
+  modelCatalogRpc,
   projectIconRpc,
   projectIdsRpc,
   providerSubagentsRpc,
@@ -32,6 +33,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(projectIconRpc, icons.read);
   const workspaces = createWorkspaceActions(daemon);
   server.handle(labelCatalogRpc, workspaces.labels);
+  server.handle(modelCatalogRpc, workspaces.models);
   server.handle(providerSubagentsRpc, workspaces.subagents);
   server.handle(markWorkspaceRpc, workspaces.mark);
   return daemon.close;

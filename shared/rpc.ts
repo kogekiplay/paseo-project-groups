@@ -111,6 +111,25 @@ export const labelCatalogRpc = defineRpc({
   output: z.object({ labels: z.array(z.object({ name: z.string(), color: z.string() })).nullable() }),
 });
 
+const modelCatalogEntry = z.object({
+  provider: z.string().min(1),
+  id: z.string().min(1),
+  label: z.string().min(1),
+  aliases: z.array(z.string().min(1)).optional(),
+  thinkingOptions: z.array(z.object({ id: z.string().min(1), label: z.string().min(1) })).optional(),
+});
+export type ModelCatalogEntry = z.infer<typeof modelCatalogEntry>;
+
+/**
+ * Model and thinking labels from the host's provider snapshot. `models` is null for another host
+ * or an older daemon. While `loading` is true, the list includes the models already available.
+ */
+export const modelCatalogRpc = defineRpc({
+  name: "models.list",
+  input: z.object({ hostId: z.string().min(1) }),
+  output: z.object({ models: z.array(modelCatalogEntry).nullable(), loading: z.boolean() }),
+});
+
 /** Mark as read clears a workspace's attention; mark as unread sets it again. */
 export const markWorkspaceRpc = defineRpc({
   name: "workspace.mark",
