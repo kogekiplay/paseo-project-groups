@@ -5,6 +5,7 @@ const { colors, createLoader, flattenStyle, hoverRows, makeHarness, ref, theme }
 const { contrast, over, themes } = require("./helpers/paseo-themes.cjs");
 
 const { PALETTE } = createLoader()("client/decor.tsx");
+const { FAMILY_PALETTE } = createLoader()("client/relationship-rail.tsx");
 
 const names = ["plan", "api"];
 const [projectRefs, workspaceRefs, agentRefs] = ["project", "workspace", "agent"].map((kind) =>
@@ -165,12 +166,20 @@ test("a plain dialog button stands out from the dialog, and its text is readable
 
 test("the number of child agents is readable on its pill in every theme", (t) => {
   for (const [name, { selected, colors: themeColors }] of Object.entries(themes)) {
-    for (const relationColor of [null, ...PALETTE.map(({ color }) => color)]) {
+    for (const relationColor of new Set([null, ...PALETTE.map(({ color }) => color), ...FAMILY_PALETTE])) {
       const { button } = mount(t, themeColors, { appearance: { relationColor } });
       const pill = button("Open plan").findAll((node) => node.type === "View" && node.props.accessibilityLabel === "1 child agent")[0];
       const ground = over(flattenStyle(pill.props.style).backgroundColor, selected);
       const text = flattenStyle(pill.findByType("Text").props.style).color;
       assert.ok(contrast(text, ground) >= 4.4, `${name}, ${relationColor}: ${contrast(text, ground)}`);
+    }
+  }
+});
+
+test("a highlighted family's line shows on the sidebar in every theme", () => {
+  for (const [name, { sidebar }] of Object.entries(themes)) {
+    for (const color of FAMILY_PALETTE) {
+      assert.ok(contrast(color, sidebar) >= 2, `${name}, ${color}: ${contrast(color, sidebar)}`);
     }
   }
 });

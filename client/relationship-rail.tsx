@@ -96,27 +96,52 @@ function buildCacheKey(families: readonly RelationshipFamily[], layoutKey?: stri
 
 /**
  * Mid-tone family palette readable on both light and dark sidebars, intentionally avoiding
- * alert red (`#E5484D`) so relationship rails are never mistaken for error indicators.
+ * alert red (`#E5484D`) so relationship rails are never mistaken for error indicators. Any two hues
+ * are far enough apart to tell on a thin line. Neighbors contrast strongly, because a family whose
+ * color is taken gets the next one.
  */
 export const FAMILY_PALETTE = [
-  "#0090FF", // blue
-  "#12A594", // teal
-  "#8E4EC6", // purple
+  "#3E63DD", // blue
   "#D6A100", // amber
-  "#30A46C", // green
-  "#3E63DD", // indigo
+  "#8E4EC6", // purple
+  "#46A758", // green
   "#D6409F", // rose
-  "#E07A2F", // copper
+  "#00A2C7", // cyan
+  "#F76B15", // orange
 ] as const;
 
-/** Deterministic family accent color derived from the parent agent key. */
-export function familyColor(parentKey: string): string {
+function familyColorIndex(parentKey: string): number {
   let hash = 2166136261;
   for (let index = 0; index < parentKey.length; index++) {
     hash ^= parentKey.charCodeAt(index);
     hash = Math.imul(hash, 16777619);
   }
-  return FAMILY_PALETTE[(hash >>> 0) % FAMILY_PALETTE.length];
+  return (hash >>> 0) % FAMILY_PALETTE.length;
+}
+
+/** Deterministic family accent color derived from the parent agent key. */
+export function familyColor(parentKey: string): string {
+  return FAMILY_PALETTE[familyColorIndex(parentKey)];
+}
+
+/**
+ * Colors for families shown together, by parent key. Each gets its `familyColor`, or the next one in
+ * the palette that is used least when an earlier family has it. So families share a color only when
+ * there are more of them than colors, and one added at the end leaves the others' colors alone.
+ */
+export function assignFamilyColors(parentKeys: Iterable<string>): Map<string, string> {
+  const assigned = new Map<string, string>();
+  const counts = new Array<number>(FAMILY_PALETTE.length).fill(0);
+  let minCount = 0;
+  for (const key of parentKeys) {
+    if (assigned.has(key)) continue;
+    let chosen = familyColorIndex(key);
+    while (counts[chosen] !== minCount) chosen = (chosen + 1) % FAMILY_PALETTE.length;
+    counts[chosen]++;
+    assigned.set(key, FAMILY_PALETTE[chosen]);
+    if (counts.every((count) => count > minCount)) minCount++;
+  }
+  return assigned;
 }
 
 type FrameHandle = { kind: "raf"; id: number } | { kind: "timer"; id: ReturnType<typeof setTimeout> };
@@ -731,6 +756,7 @@ function RailItem({
   verticalCrossings,
   gutter,
   foldedEnds,
+  baseHex,
   theme,
 }: {
   rail: RailSegment;
@@ -740,13 +766,13 @@ function RailItem({
   verticalCrossings: readonly CrossingBox[];
   gutter: number;
   foldedEnds?: ReadonlySet<string>;
+  baseHex: string;
   theme: PluginSidebarViewProps["theme"];
 }) {
   const x = RAIL_BASE_X + rail.lane * LANE_STEP;
   const armEndOf = (agentKey: string) =>
     gutter + (foldedEnds?.has(agentKey) ? FOLDED_ELBOW_INSET : RAIL_ELBOW_INSET) - 1;
   const parentEnd = armEndOf(rail.parentKey);
-  const baseHex = useLook().relationColor ?? familyColor(rail.parentKey);
   const {
     lineColor,
     parentDotColor,
@@ -937,6 +963,7 @@ export function RelationshipRail({
   laneCount = 1,
   activeParentKeys = NO_PARENTS,
   foldedEnds,
+  familyColors,
   theme,
 }: {
   rails: readonly RailSegment[];
@@ -945,9 +972,15 @@ export function RelationshipRail({
   activeParentKeys?: ReadonlySet<string>;
   /** Agents whose line ends at a folded row. */
   foldedEnds?: ReadonlySet<string>;
+  /** Colors by parent key, shared with the badges. Without them the rails here get their own. */
+  familyColors?: ReadonlyMap<string, string>;
   theme: PluginSidebarViewProps["theme"];
 }) {
-  const { relationWidth } = useLook();
+  const { relationWidth, relationColor } = useLook();
+  const resolvedColors = useMemo(
+    () => familyColors ?? assignFamilyColors(rails.map((rail) => rail.parentKey)),
+    [familyColors, rails],
+  );
   // Share the widths between strokes and bridge cutouts, even for thin lines.
   const dimmedWidth = Math.max(1, relationWidth - 0.5);
   // Memoize ordering and crossing bridge topology so theme/parent re-renders avoid O(R^2) scans.
@@ -1041,6 +1074,7 @@ export function RelationshipRail({
           verticalCrossings={verticalCrossings}
           gutter={extra}
           foldedEnds={foldedEnds}
+          baseHex={relationColor ?? resolvedColors.get(rail.parentKey) ?? familyColor(rail.parentKey)}
           theme={theme}
         />
       ))}

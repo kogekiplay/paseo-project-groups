@@ -736,6 +736,133 @@ test("always-visible rail uses deterministic family color, promotes active/hover
   assert.equal(collapsedHarness.savedLayouts.length, 0);
 });
 
+/** How different two colors look: their distance in OKLab, and the angle between their hues. */
+function colorGap(...pair) {
+  const [left, right] = pair.map((hex) => {
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+      .map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
+    const [l, m, s] = [
+      0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+      0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+      0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b,
+    ].map((cone) => Math.cbrt(cone));
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ];
+  });
+  const [from, to] = [left, right].map(([, a, b]) => (Math.atan2(b, a) * 180) / Math.PI);
+  const angle = Math.abs(from - to);
+  return { distance: Math.hypot(...left.map((part, index) => part - right[index])), hues: Math.min(angle, 360 - angle) };
+}
+
+test("every two family colors look different, also on thin lines next to each other", () => {
+  const palette = [...createLoader()("client/relationship-rail.tsx").FAMILY_PALETTE];
+  assert.equal(new Set(palette).size, palette.length);
+  assert.ok(!palette.includes("#E5484D"), "red is for errors");
+  const alike = palette.flatMap((left, index) => palette.slice(index + 1).flatMap((right) => {
+    const { distance, hues } = colorGap(left, right);
+    return distance >= 0.12 && hues >= 35 ? [] : [`${left} ${right}: distance ${distance.toFixed(3)}, hues ${hues.toFixed(0)}° apart`];
+  }));
+  assert.deepEqual(alike, []);
+});
+
+/** Agents whose keys all give the same color, so that their families differ only if somebody looks at both. */
+function sameColorAgents(familyColor, count) {
+  const agents = [];
+  for (let index = 0; agents.length < count; index++) {
+    const agent = ref("agent", "host-a", `agent-${index}`);
+    if (!agents.length || familyColor(agent.key) === familyColor(agents[0].key)) agents.push(agent);
+  }
+  return agents;
+}
+
+test("families get different colors while there are enough, and a new family leaves the others' colors alone", () => {
+  const { FAMILY_PALETTE, assignFamilyColors, familyColor } = createLoader()("client/relationship-rail.tsx");
+  const count = FAMILY_PALETTE.length;
+  const colorsFor = (parents) => [...assignFamilyColors(parents).values()];
+
+  // Families whose own colors differ keep them.
+  const own = new Map();
+  for (let index = 0; own.size < count; index++) own.set(familyColor(`host-a:agent-${index}`), `host-a:agent-${index}`);
+  assert.deepEqual(colorsFor(own.values()), [...own.keys()]);
+
+  const keys = sameColorAgents(familyColor, 2 * count + 1).map(({ key }) => key);
+  const all = colorsFor(keys);
+  assert.equal(new Set(all.slice(0, count)).size, count, "as many colors as families");
+  for (let families = 1; families < keys.length; families++) {
+    assert.deepEqual(colorsFor(keys.slice(0, families)), all.slice(0, families), `the first ${families}, before the next one starts`);
+  }
+  const uses = [...FAMILY_PALETTE].map((color) => all.filter((item) => item === color).length);
+  assert.ok(Math.max(...uses) - Math.min(...uses) <= 1, `times each color is used: ${uses}`);
+  assert.deepEqual(colorsFor(keys.flatMap((key) => [key, key])), all, "a family listed twice counts once");
+});
+
+test("two families whose keys give the same color get different lines, and each badge matches its own line", (t) => {
+  const { assignFamilyColors, familyColor } = createLoader()("client/relationship-rail.tsx");
+  const [plan, docs] = sameColorAgents(familyColor, 2);
+  const sample = sampleCrossProjectData();
+  // Plan's family is first, but the line of Docs is longer and runs around Plan's. Longer lines come first.
+  const members = [
+    ["Plan", plan, null, 100],
+    ["Docs", docs, null, 0],
+    ["Plan helper", ref("agent", "host-a", "plan-helper"), plan, 200],
+    ["Docs helper", ref("agent", "host-a", "docs-helper"), docs, 300],
+  ].map(([title, agent, parentAgent, top], index) => {
+    const workspace = ref("workspace", "host-a", `ws-${index}`);
+    const createdAt = `2026-01-0${index + 1}T00:00:00Z`;
+    return {
+      top,
+      workspace: { ...sample.workspaces[0], ref: workspace, id: workspace.id, name: title, title, createdAt },
+      agent: { ...sample.agents[0], ref: agent, id: agent.id, title, parentAgent, workspace, workspaceId: workspace.id, createdAt },
+    };
+  });
+  const tops = new Map(members.map(({ workspace, top }) => [workspace.ref.key, top]));
+  const mount = (appearance) => {
+    const harness = makeHarness({
+      locale: "en", projects: [sample.projects[0]], appearance, syncRect: true,
+      workspaces: members.map(({ workspace }) => workspace), agents: members.map(({ agent }) => agent),
+      rowTop: (element) => tops.get([].concat(element.props.children ?? [])[0]?.props?.reference?.key),
+    });
+    const { root } = harness.mount();
+    t.after(() => harness.unmount());
+    const row = (title) => root.findByProps({ accessibilityLabel: `Open ${title}`, accessibilityRole: "button" });
+    return {
+      hover: (title) => act(() => row(title).props.onHoverIn()),
+      leave: (title) => act(() => row(title).props.onHoverOut()),
+      /** The colors of a family's line and of the dot where it starts. */
+      line: ({ key }) => [...new Set(root
+        .find((node) => node.props.tone && node.props.rail?.parentKey === key)
+        .findAll(({ type, props }) => type === "View" && (!props.testID || props.testID === "rail-parent-node"))
+        .map(({ props: { style } }) => style.borderColor ?? style.backgroundColor))],
+      /** The colors of the fork icon and of the number next to it. */
+      badge: (title) => {
+        const badge = row(title).find((node) => node.type === "View" && node.props.accessibilityRole === "text");
+        return [badge.findByType("Icon").props.color, flattenStyle(badge.findByType("Text").props.style).color];
+      },
+    };
+  };
+
+  const sidebar = mount();
+  const lines = [plan, docs].map(sidebar.line);
+  assert.notDeepEqual(lines[0], lines[1], "the two lines look the same");
+  const assigned = assignFamilyColors([plan.key, docs.key]);
+  assert.deepEqual(lines, [plan, docs].map(({ key }) => [0.9, 0.96].map((alpha) => colors.withAlpha(assigned.get(key), alpha))));
+
+  // A highlighted family is drawn in its plain color. A color chosen in the settings is for every family.
+  const chosen = "#8E4EC6";
+  for (const [view, colorOf] of [[sidebar, ({ key }) => assigned.get(key)], [mount({ relationColor: chosen }), () => chosen]]) {
+    for (const [title, parent] of [["Plan", plan], ["Docs", docs]]) {
+      const color = colorOf(parent);
+      view.hover(title);
+      assert.deepEqual(view.line(parent), [color], `${title}: line`);
+      assert.deepEqual(view.badge(title), [color, colors.ink(theme, color, { filled: true, tint: 0.12 })], `${title}: badge`);
+      view.leave(title);
+    }
+  }
+});
+
 /** Mounts the sidebar with every row at a known height, to read which rows the lines connect. */
 async function mountLines(t, options, syncRect = false) {
   const { refs, ...data } = sampleCrossProjectData();
