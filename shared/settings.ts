@@ -123,6 +123,8 @@ export const appearanceDocument = defineSettings({
     workspaceTitle: z.enum(WORKSPACE_TITLES).default("title"),
     /** Helper workspaces agents create in the background. */
     showBackground: z.boolean().default(false),
+    /** On a wide screen, open same-workspace subagents in the Explorer sidebar beside their parent. */
+    openSubagentsInSidePanel: z.boolean().default(true),
     /** Plugin text language. `auto` follows the app language. */
     language: z.enum(LANGUAGES).default("auto"),
   }),

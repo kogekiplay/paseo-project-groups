@@ -49,6 +49,7 @@ export interface Look {
   workspaceLimit: AppearanceValues["workspaceLimit"];
   workspaceTitle: WorkspaceTitle;
   showBackground: boolean;
+  openSubagentsInSidePanel: boolean;
 }
 
 /**
@@ -130,6 +131,7 @@ export function lookFrom(values: AppearanceValues, touch = false, app?: ReturnTy
     workspaceLimit: values.workspaceLimit,
     workspaceTitle: values.workspaceTitle,
     showBackground: values.showBackground,
+    openSubagentsInSidePanel: values.openSubagentsInSidePanel,
   };
 }
 
@@ -143,7 +145,8 @@ export const toolPadding = (look: Look) => (look.touch ? 11 : 6);
 export interface ViewActions {
   openAppearanceSettings(): void;
   focusedSubagentParent?(workspaceId: string): string | undefined;
-  openSubagent?(workspaceId: string, parentAgentId: string, subagentId: string, compact: boolean): void;
+  /** `inSidePanel` is the setting: false opens a tab on a wide screen too. */
+  openSubagent?(workspaceId: string, parentAgentId: string, subagentId: string, compact: boolean, inSidePanel?: boolean): void;
   /** Opens the chat of an agent next to its parent's, in the same workspace. Throws where Paseo cannot. */
   openHiredAgent?(workspaceId: string, agentId: string): void;
 }

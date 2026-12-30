@@ -667,6 +667,16 @@ export function AppearanceSettings({ theme, layout, host }: PluginSurfaceProps) 
                   />
                 </SettingsCard>
               </SettingsSection>
+              <SettingsSection title={t("settings.subagents")}>
+                <SettingsCard>
+                  <SettingsSwitch
+                    label={t("settings.openSubagentsInSidePanel")}
+                    hint={t("settings.openSubagentsInSidePanelHint")}
+                    value={values.openSubagentsInSidePanel}
+                    onValueChange={(openSubagentsInSidePanel) => update({ openSubagentsInSidePanel })}
+                  />
+                </SettingsCard>
+              </SettingsSection>
             </>
           )}
         </View>

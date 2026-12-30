@@ -44,7 +44,7 @@ The screenshots use sample projects and conversations. In **Launch checkout v2**
 | In the sidebar | What you can do |
 | --- | --- |
 | **By project** | Drag projects into groups, nest a project one level deep, and fold groups you’re not using. Folded rows still show the most urgent status. Drag a workspace to reorder it within its project. **+** on a group starts a workspace in one of its projects or adds a folder as a new project. |
-| **Count and arrow** | Expand the running subagents in that workspace. Click a name to open its work, on a wide screen in the Explorer sidebar next to the parent’s conversation. When the last one finishes, the list disappears automatically. |
+| **Count and arrow** | Expand the running subagents in that workspace. Click a name to open its work, on a wide screen in the Explorer sidebar next to the parent’s conversation. To use normal tabs instead, turn that off in **Settings → Workspaces**. When the last one finishes, the list disappears automatically. |
 | **Colored line and fork count** | Trace work in other workspaces, also into folded rows. Hover over a connected row, folded ones included, to highlight the family. |
 | **By relation** | Follow the parent and child agents in a tree, even when their projects belong to different groups. |
 | **By status** | See what needs you first. Each workspace is listed under its own status: Needs input, Failed, Ready to review, Working, Waiting or Done. When its status changes, it slides to the new section. |
