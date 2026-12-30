@@ -144,6 +144,7 @@ export function LiveRelationshipRail({
       laneCount={laneCount}
       activeParentKeys={activeParentKeys}
       foldedEnds={foldedEnds}
+      familyColors={sidebar.familyColors}
       theme={theme}
     />
   );
@@ -157,6 +158,8 @@ interface HighlightSource {
   hoverStore: RelationshipHoverStore;
   /** The families whose lines end at a folded row, by its fold key. */
   foldedFamilies: ReadonlyMap<string, readonly RelationshipFamily[]>;
+  /** The color of each family's line and badge, by its parent's key. */
+  familyColors?: ReadonlyMap<string, string>;
 }
 
 export interface RelationshipActions extends HighlightSource {
@@ -1007,7 +1010,7 @@ function RelatedWorkspaceRow({
     candidates[0]!;
   const count = showRelations ? model.children.get(primary.key)?.length ?? 0 : 0;
   const highlighted = showRelations && highlightedKey !== null;
-  const familyHex = relationColor ?? familyColor(primary.key);
+  const familyHex = relationColor ?? sidebar.familyColors?.get(primary.key) ?? familyColor(primary.key);
   const badge = useMemo(
     () => count > 0
       ? <ChildBadge count={count} familyHex={familyHex} highlighted={highlighted} theme={view.theme} />

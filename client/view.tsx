@@ -112,7 +112,7 @@ import {
 } from "./rows";
 import { useOptimisticSettings, useSettingsSaver, useSettingsValues, type SettingsTransform } from "./save";
 import { agentRelationships, foldFamilies, relationshipFamilies } from "./relationship-model";
-import { useRelationshipRail } from "./relationship-rail";
+import { assignFamilyColors, useRelationshipRail } from "./relationship-rail";
 import {
   FoldAnchor,
   LiveRelationshipRail,
@@ -660,6 +660,7 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
     [agentGroups, byRelation, providerRows],
   );
   const families = useMemo(() => relationshipFamilies(relationships), [relationships]);
+  const familyColors = useMemo(() => assignFamilyColors(families.map((family) => family.parent.key)), [families]);
   const activeAgentKey = useMemo(() => {
     const activeKey = view.active.agent?.key;
     if (activeKey) {
@@ -1621,6 +1622,7 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
       hoverStore,
       foldedAgents,
       foldedFamilies,
+      familyColors,
       open: openAgent,
       archive: archiveAgent,
       menu: openWorkspaceMenu,
@@ -1629,8 +1631,8 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
       refreshSync,
     }),
     [
-      activeAgentKey, archiveAgent, foldedAgents, foldedFamilies, hoverStore, openAgent, openWorkspaceMenu, refresh,
-      refreshSync, register, relationships, view,
+      activeAgentKey, archiveAgent, familyColors, foldedAgents, foldedFamilies, hoverStore, openAgent, openWorkspaceMenu,
+      refresh, refreshSync, register, relationships, view,
     ],
   );
   const draggedWorkspace = drag.subject?.kind === "workspace" ? drag.subject.key : null;
