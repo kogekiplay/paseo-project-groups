@@ -168,6 +168,72 @@ test("an agent hired in its parent's workspace opens in the Explorer on a wide s
   assert.deepEqual(open({ label: "Open Afar" }), { opened: [], chats: [fromAfar.id], workspaces: [] });
 });
 
+test("with the side panel setting off, an agent hired in its parent's workspace opens as a tab in every view", (t) => {
+  const hired = ref("agent", "host-a", "hired");
+  const agent = (item, parentAgent, title) => ({ ref: item, workspace, parentAgent, id: item.id, hostId: item.hostId, title,
+    status: "running", background: false, provider: "claude" });
+  const open = (mode, appearance, jump) => {
+    const opened = [];
+    const harness = providerHarness((id) => ({ open: (...input) => opened.push([id, ...input]) }), () => [], {
+      mode, appearance, agents: [agent(parent, null, "Parent"), agent(hired, parent, "Hired")],
+    });
+    const renderer = harness.mount();
+    t.after(() => harness.unmount());
+    act(() => {
+      if (jump) assert.equal(harness.fireKeyOnAgent(parent.key, "]"), true);
+      else renderer.root.findByProps({ accessibilityLabel: mode === "relation" ? "Open Hired, Working" : "Open Hired" }).props.onPress();
+    });
+    assert.deepEqual(harness.toastErrors, []);
+    return { opened: plain(opened), chats: harness.openedAgents.map((item) => item.id), workspaces: harness.openedWorkspaces.map((item) => item.id) };
+  };
+  const beside = [workspace.id, { panelId: "paseo/agent", params: { agentId: hired.id } }, { placement: { type: "explorer" } }];
+  const inExplorer = { opened: [beside], chats: [], workspaces: [workspace.id] };
+  const asTab = { opened: [], chats: [hired.id], workspaces: [] };
+  for (const mode of ["project", "relation", "status"]) {
+    for (const jump of [false, true]) {
+      const how = `${mode} by ${jump ? "keyboard" : "press"}`;
+      assert.deepEqual(open(mode, {}, jump), inExplorer, `${how}, default`);
+      assert.deepEqual(open(mode, { openSubagentsInSidePanel: true }, jump), inExplorer, `${how}, on`);
+      assert.deepEqual(open(mode, { openSubagentsInSidePanel: false }, jump), asTab, `${how}, off`);
+    }
+  }
+});
+
+test("with the side panel setting off, a provider's subagent opens as a tab, and leaves the Explorer only on a narrow screen", (t) => {
+  const open = (compact, paneId) => {
+    const calls = [];
+    const tab = (id, pane, subagentId) => ({ id, paneId: pane, panelId: "paseo/subagent", params: { parentAgentId: parent.id, subagentId } });
+    const harness = providerHarness((id) => ({
+      get: () => ({
+        panes: [{ id: "main", kind: "main" }, { id: "explorer", kind: "explorer" }],
+        focusedTabId: "chat",
+        tabs: [
+          { id: "chat", paneId: "main", panelId: "paseo/agent", params: { agentId: parent.id } },
+          tab("earlier", "explorer", "three"),
+          ...(paneId ? [tab("worker", paneId, "one")] : []),
+        ],
+      }),
+      move: (...input) => calls.push(["move", ...input]),
+      open: (...input) => {
+        calls.push(["open", id, ...input]);
+        return { tabId: "worker", paneId: paneId ?? "main" };
+      },
+      close: (tabId) => calls.push(["close", tabId]),
+    }), undefined, { compact, appearance: { openSubagentsInSidePanel: false } });
+    const renderer = harness.mount();
+    t.after(() => harness.unmount());
+    act(() => renderer.root.findByProps({ accessibilityLabel: "Open Marks" }).props.onPress());
+    assert.deepEqual(harness.toastErrors, []);
+    assert.deepEqual(harness.openedWorkspaces.map((item) => item.id), [workspace.id]);
+    return plain(calls);
+  };
+  const asTab = ["open", workspace.id, { panelId: "paseo/subagent", params: { parentAgentId: parent.id, subagentId: "one" } }];
+  // Without a tab yet, over its parent's conversation, and in the Explorer from before the setting was turned off.
+  for (const paneId of [null, "main", "explorer"]) assert.deepEqual(open(false, paneId), [asTab], `wide, ${paneId ?? "no tab"}`);
+  // There the Explorer is behind the files, so a subagent left in it still has to come to the front.
+  assert.deepEqual(open(true, "explorer"), [["move", "worker", { type: "focused" }], asTab], "narrow");
+});
+
 test("on a narrow screen a subagent left in the Explorer comes to the front, and one over the workspace stays", (t) => {
   for (const paneId of ["explorer", null]) {
     const calls = [];

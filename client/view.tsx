@@ -1175,9 +1175,11 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
     const workspace = visibleWorkspaces.flatMap((group) => group.items)
       .find((ref) => ref.key === key && ref.hostId === hostId);
     if (!worker) {
-      // An agent that its parent hired in the same workspace is a subagent too: it opens next to the parent.
+      // An agent that its parent hired in the same workspace is a subagent too: it opens next to the parent,
+      // unless the settings open subagents as tabs.
       const parent = tabParents.get(agent.key) ?? parents.get(agent.key);
-      if (openHiredAgent && workspace && !compact && parent && workspaces.get(parent.key) === key) {
+      if (look.openSubagentsInSidePanel && openHiredAgent && workspace && !compact && parent &&
+        workspaces.get(parent.key) === key) {
         try {
           openHiredAgent(workspace.id, agent.id);
           view.navigation.openWorkspace(workspace);
@@ -1195,12 +1197,13 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
       if (!workspace) throw new Error("The workspace is not listed.");
       // Reveal the native panel first. Navigating to the parent agent here
       // would immediately focus its chat instead of the subagent.
-      openSubagent(workspace.id, worker.owner.id, worker.id, compact);
+      openSubagent(workspace.id, worker.owner.id, worker.id, compact, look.openSubagentsInSidePanel);
       view.navigation.openWorkspace(workspace);
     } catch {
       toast.error(t("relation.openFailed"));
     }
-  }, [openSubagent, openHiredAgent, relationships, visibleWorkspaces, view.navigation, view.layout.compact, toast, t]);
+  }, [openSubagent, openHiredAgent, relationships, visibleWorkspaces, view.navigation, view.layout.compact,
+    look.openSubagentsInSidePanel, toast, t]);
 
   /** Explicit keyboard jump unfolds collapsed sections and minimally scrolls only when off-screen. */
   const jumpToAgent = useCallback((agent: AgentRef) => {

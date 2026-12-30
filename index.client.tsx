@@ -52,13 +52,13 @@ export default function contribute(client: SidebarClient) {
         return;
       }
     };
-    actions.openSubagent = (workspaceId, parentAgentId, subagentId, compact) => {
+    actions.openSubagent = (workspaceId, parentAgentId, subagentId, compact, inSidePanel = true) => {
       const workspace = layout(workspaceId);
       const target = { panelId: "paseo/subagent", params: { parentAgentId, subagentId } } as const;
       const tabs = workspace.get?.().tabs ?? [];
       const tab = tabs.find((item) => item.panelId === target.panelId &&
         item.params.parentAgentId === parentAgentId && item.params.subagentId === subagentId);
-      if (!compact) {
+      if (inSidePanel && !compact) {
         // Paseo's own list opens a subagent over the parent's conversation, and `open` would only show that
         // tab again. In a pane of its own it hides nothing, so there it stays.
         const parent = tabs.find((item) => item.panelId === "paseo/agent" && item.params.agentId === parentAgentId);
@@ -77,7 +77,8 @@ export default function contribute(client: SidebarClient) {
       }
       // A narrow screen has no room for both, so Paseo lays the subagent over the workspace. One that was
       // put in the Explorer while the window was wide would stay out of sight there: bring it to the front.
-      if (tab?.paneId) workspace.move?.(tab.id, { type: "focused" });
+      // On a wide screen a tab is in sight wherever it is, so it stays there.
+      if (compact && tab?.paneId) workspace.move?.(tab.id, { type: "focused" });
       workspace.open(target);
     };
     // A chat that already has a tab stays where it is. Other chats in the Explorer stay open: they can hold

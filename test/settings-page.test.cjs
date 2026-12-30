@@ -68,6 +68,36 @@ test("the other views have their own switches on the settings page", async (t) =
   }
 });
 
+test("subagents open in the side panel by default, also on devices that saved settings before it was a choice", () => {
+  const load = createLoader();
+  const { schema } = load("shared/settings.ts").appearanceDocument;
+  const { lookFrom } = load("client/look.tsx");
+  assert.equal(schema.parse({}).openSubagentsInSidePanel, true);
+  for (const openSubagentsInSidePanel of [true, false]) {
+    assert.equal(lookFrom(schema.parse({ openSubagentsInSidePanel })).openSubagentsInSidePanel, openSubagentsInSidePanel);
+  }
+});
+
+test("Workspaces has a switch to open subagents as tabs, and a reset turns the side panel back on", async (t) => {
+  const open = (initial) => {
+    const page = settingsPage(t, initial);
+    act(() => page.root.findByProps({ accessibilityRole: "tab", accessibilityLabel: "Workspaces" }).props.onPress());
+    const row = page.root.findAllByType("SettingsSwitch").find((node) => node.props.label === "Open subagents in the side panel");
+    assert.ok(row, "the switch is on the Workspaces tab");
+    return { ...page, row };
+  };
+  const { row, saves } = open({ language: "en" });
+  assert.equal(row.props.value, true);
+  await act(async () => row.props.onValueChange(false));
+  assert.equal(saves.at(-1).openSubagentsInSidePanel, false);
+
+  const reopened = open(saves.at(-1));
+  assert.equal(reopened.row.props.value, false);
+  await act(async () => reopened.root.findByType("SettingsAction").props.onPress());
+  await reopened.press("Reset");
+  assert.equal(reopened.saves.at(-1).openSubagentsInSidePanel, true);
+});
+
 test("Workspaces saves a per-project limit and restores it when settings reopen", async (t) => {
   const open = (initial) => {
     const { root, saves } = settingsPage(t, initial);
