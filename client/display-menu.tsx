@@ -247,6 +247,13 @@ function DisplayMenu({
           checked={values.showLabels}
           onPress={() => update({ showLabels: !values.showLabels })}
         />
+        <Item
+          {...row}
+          label={t("display.hostTags")}
+          icon="Server"
+          checked={values.showHostTags}
+          onPress={() => update({ showHostTags: !values.showHostTags })}
+        />
         <Separator theme={theme} />
         <Item
           {...row}
