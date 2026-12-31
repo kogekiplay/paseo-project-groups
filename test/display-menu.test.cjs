@@ -165,3 +165,32 @@ test("Show > Pull requests saves independently in the sheet and dropdown", async
     assert.equal(reopened.saved.at(-1).showPullRequests, true);
   }
 });
+
+test("Show > Host tags saves independently in the sheet and dropdown", async (t) => {
+  for (const compact of [true, false]) {
+    const { renderer, press, saved } = await openMenu({ compact });
+    t.after(() => act(() => renderer.unmount()));
+    await press("display.show");
+    const showLabels = labels(renderer).slice(1);
+    assert.equal(showLabels.indexOf("display.hostTags"), showLabels.indexOf("display.labels") + 1);
+    assert.equal(showLabels.indexOf("display.diff"), showLabels.indexOf("display.hostTags") + 1);
+    const hostTags = () => item(renderer, "display.hostTags");
+    assert.equal(hostTags().findAllByType("Icon")[0].props.name, "Server");
+    assert.equal(hostTags().props.accessibilityState.checked, true);
+    assert.equal(hostTags().props["aria-checked"], true);
+    await press("display.hostTags");
+    assert.equal(hostTags().props.accessibilityState.checked, false);
+    assert.equal(hostTags().props["aria-checked"], false);
+    assert.equal(saved.at(-1).showHostTags, false);
+    assert.equal(saved.at(-1).showLabels, true);
+    assert.equal(isOpen(renderer), true);
+    const reopened = await openMenu({ compact, values: saved.at(-1) });
+    t.after(() => act(() => reopened.renderer.unmount()));
+    await reopened.press("display.show");
+    assert.equal(item(reopened.renderer, "display.hostTags").props["aria-checked"], false);
+    await reopened.press("display.hostTags");
+    assert.equal(item(reopened.renderer, "display.hostTags").props["aria-checked"], true);
+    assert.equal(reopened.saved.at(-1).showHostTags, true);
+    assert.equal(isOpen(reopened.renderer), true);
+  }
+});
