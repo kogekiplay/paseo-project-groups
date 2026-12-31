@@ -729,10 +729,29 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
     return seen.sort((left, right) => rank(left) - rank(right));
   }, [hosts, order]);
   const multiHost = hostIds.length > 1;
+  const workspaceMultiHost = useMemo(() => {
+    if (multiHost) return true;
+    const seen = new Set<string>(hostIds);
+    for (const workspace of pinned) {
+      seen.add(workspace.hostId);
+      if (seen.size > 1) return true;
+    }
+    for (const group of visibleWorkspaces) {
+      for (const workspace of group.items) {
+        seen.add(workspace.hostId);
+        if (seen.size > 1) return true;
+      }
+    }
+    return false;
+  }, [hostIds, multiHost, pinned, visibleWorkspaces]);
   const hasMultipleHosts = multiHost || hosts.length > 1;
   const hostLabel = useCallback(
     (id: string) => hosts.find((host) => host.serverId === id)?.label || id,
     [hosts],
+  );
+  const workspaceHostLabel = useCallback(
+    (hostId: string) => (workspaceMultiHost && look.showHostTags ? hostLabel(hostId) : null),
+    [hostLabel, look.showHostTags, workspaceMultiHost],
   );
   /** The fold key of the Ungrouped section a project shows in. */
   const ungroupedKeyOf = useCallback(
@@ -1120,6 +1139,7 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
       look.showBranch ? 1 : 0,
       look.showLabels ? 1 : 0,
       look.showPinned ? 1 : 0,
+      look.showHostTags ? 1 : 0,
       look.projectIndent,
       look.workspaceIndent,
       look.workspaceSort,
@@ -1139,6 +1159,7 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
     look.row,
     look.showBackground,
     look.showBranch,
+    look.showHostTags,
     look.showLabels,
     look.showPinned,
     look.smallLine,
@@ -1644,7 +1665,14 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
   );
   const draggedWorkspace = drag.subject?.kind === "workspace" ? drag.subject.key : null;
   const renderWorkspace = useCallback(
-    (reference: WorkspaceRef, indent: number, rowIndex?: number, order?: WorkspaceDrag, showProject = false) => {
+    (
+      reference: WorkspaceRef,
+      indent: number,
+      rowIndex?: number,
+      order?: WorkspaceDrag,
+      showProject = false,
+      workspaceHost: string | null = null,
+    ) => {
       const row = (
         <RelationshipWorkspace
           key={reference.key}
@@ -1657,6 +1685,7 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
           onMenu={openWorkspaceMenu}
           onArchive={archiveWorkspace}
           showProject={showProject}
+          hostLabel={workspaceHost}
           drag={order}
           dragging={draggedWorkspace === reference.key}
         />
@@ -1664,6 +1693,11 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
       return byStatus ? <MovingRow key={reference.key} id={reference.key}>{row}</MovingRow> : row;
     },
     [archiveWorkspace, byStatus, collapsed, draggedWorkspace, openWorkspaceMenu, sidebar, toggle],
+  );
+  const renderNoProjectWorkspace = useCallback(
+    (reference: WorkspaceRef, indent: number, rowIndex?: number, order?: WorkspaceDrag) =>
+      renderWorkspace(reference, indent, rowIndex, order, false, workspaceHostLabel(reference.hostId)),
+    [renderWorkspace, workspaceHostLabel],
   );
 
   if (groupsState.status === "loading" || layoutState.status === "loading") {
@@ -1783,7 +1817,9 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
   const pinnedSection = pinned.length ? (
     <View>
       <SectionHeading title={t("sidebar.pinned")} view={view} />
-      {pinned.map((reference, index) => renderWorkspace(reference, 18, index, undefined, true))}
+      {pinned.map((reference, index) =>
+        renderWorkspace(reference, 18, index, undefined, true, workspaceHostLabel(reference.hostId)),
+      )}
     </View>
   ) : null;
 
@@ -1863,7 +1899,9 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
                         ? null
                         : section.rows.flatMap(({ project, workspace }, rowIndex) =>
                             project === null
-                              ? statusOf.has(workspace.key) ? renderWorkspace(workspace, 18, rowIndex) : []
+                              ? statusOf.has(workspace.key)
+                                ? renderWorkspace(workspace, 18, rowIndex, undefined, false, workspaceHostLabel(workspace.hostId))
+                                : []
                               : refsOf([project]).map((reference) => projectBlock(reference, null, { section })),
                           )}
                     </Fragment>
@@ -1944,7 +1982,7 @@ function GroupsList({ view, hosts }: { view: PluginSidebarViewProps; hosts: Retu
                   {listedProjects.has(NO_PROJECT_KEY) ? (
                     <>
                       <View style={{ height: look.groupGap }} />
-                      <NoProjectSection view={view} renderWorkspace={renderWorkspace} renderOverflow={renderOverflow} />
+                      <NoProjectSection view={view} renderWorkspace={renderNoProjectWorkspace} renderOverflow={renderOverflow} />
                     </>
                   ) : null}
                 </>}

@@ -963,6 +963,7 @@ function RelatedWorkspaceRow({
   onArchive,
   onOpen,
   showProject = false,
+  hostLabel = null,
   drag,
 }: {
   reference: WorkspaceRef;
@@ -978,6 +979,7 @@ function RelatedWorkspaceRow({
   onArchive?: (ref: WorkspaceRef, confirm: boolean) => void;
   onOpen?: (openDefault: () => void) => void;
   showProject?: boolean;
+  hostLabel?: string | null;
 }) {
   const { model, view } = sidebar;
   const highlightedKey = useHighlightedRelatedKey(sidebar, related, activeRootKey);
@@ -1028,6 +1030,7 @@ function RelatedWorkspaceRow({
         onArchive={onArchive}
         onOpen={onOpen}
         showProject={showProject}
+        hostLabel={hostLabel}
         tabs={tabs}
         drag={drag}
         relation={{
@@ -1052,6 +1055,7 @@ export function RelationshipWorkspace({
   onMenu,
   onArchive,
   showProject = false,
+  hostLabel = null,
   drag,
   dragging = false,
 }: {
@@ -1064,6 +1068,7 @@ export function RelationshipWorkspace({
   onMenu: (ref: WorkspaceRef) => void;
   onArchive?: (ref: WorkspaceRef, confirm: boolean) => void;
   showProject?: boolean;
+  hostLabel?: string | null;
   /** Set in a project's list, where the row moves within the project. */
   drag?: WorkspaceDrag;
   /** This workspace is the one being dragged. */
@@ -1104,7 +1109,7 @@ export function RelationshipWorkspace({
     model.tabChildren.has(agent.key) ||
     (look.showRelations && (model.parents.has(agent.key) || model.children.has(agent.key))),
   );
-  const shared = { reference, indent, tabs, onMenu, onArchive, onOpen, showProject, drag };
+  const shared = { reference, indent, tabs, onMenu, onArchive, onOpen, showProject, hostLabel, drag };
   // The drop slot spans the row and its open tabs, which move with it.
   const slotRef = useOptionalDragSlot(
     `w:${reference.key}`,
