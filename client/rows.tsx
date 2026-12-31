@@ -1082,6 +1082,7 @@ export function WorkspaceRow({
   relation,
   tabs,
   showProject = false,
+  hostLabel = null,
   drag,
 }: {
   reference: WorkspaceRef;
@@ -1101,6 +1102,7 @@ export function WorkspaceRow({
     trailing: ReactNode;
   };
   showProject?: boolean;
+  hostLabel?: string | null;
   /** Set where the row can be dragged within its project. Pinned rows have none. */
   drag?: WorkspaceDrag;
 }) {
@@ -1126,6 +1128,7 @@ export function WorkspaceRow({
       tabsExpanded={tabs?.expanded ?? false}
       archivable={onArchive !== undefined}
       showProject={showProject}
+      hostLabel={hostLabel}
       drag={drag}
       actions={actions}
     />
@@ -1149,6 +1152,7 @@ const WorkspaceRowContent = memo(function WorkspaceRowContent({
   tabsExpanded,
   archivable,
   showProject,
+  hostLabel,
   drag,
   actions,
 }: {
@@ -1164,6 +1168,7 @@ const WorkspaceRowContent = memo(function WorkspaceRowContent({
   tabsExpanded: boolean;
   archivable: boolean;
   showProject: boolean;
+  hostLabel: string | null;
   drag: WorkspaceDrag | undefined;
   actions: Latest<WorkspaceRowActions>;
 }) {
@@ -1174,7 +1179,7 @@ const WorkspaceRowContent = memo(function WorkspaceRowContent({
   const t = useT();
   const picked = useDecorations().get("workspaces", reference.key).color;
   const workspace = useRowWorkspace(reference, showProject);
-  const meta = useWorkspaceMeta(reference, workspace);
+  const meta = useWorkspaceMeta(reference, workspace, { hostLabel });
   const open = () => actions.current.open();
   const handle = useOptionalDragHandle(
     drag
@@ -1316,14 +1321,20 @@ function MetaLabelChips({
 export function useWorkspaceMeta(
   ref: WorkspaceRef,
   workspace: ReturnType<typeof useRowWorkspace>,
-  { project = workspace?.project, title = workspace?.title }: { project?: string | null; title?: string } = {},
+  {
+    project = workspace?.project,
+    title = workspace?.title,
+    hostLabel = null,
+  }: { project?: string | null; title?: string; hostLabel?: string | null } = {},
 ) {
   const look = useLook();
   const pr = usePullRequest(ref, workspace?.branch);
   if (!workspace) return null;
   const branch = look.showBranch && workspace.branch && workspace.branch !== title ? workspace.branch : null;
   const labels = look.showLabels ? workspace.labels : [];
-  return pr || project || branch || labels.length ? { hostId: ref.hostId, project, branch, labels, pr } : null;
+  return pr || project || hostLabel || branch || labels.length
+    ? { hostId: ref.hostId, project, hostLabel, branch, labels, pr }
+    : null;
 }
 
 /** The app's own text for this line, whatever size the rest of the sidebar has. */
@@ -1428,6 +1439,7 @@ export function MetaLine({
   pr,
   hostId,
   project = null,
+  hostLabel = null,
   branch,
   labels,
   theme,
@@ -1435,6 +1447,7 @@ export function MetaLine({
   hostId: string;
   pr?: PullRequest;
   project?: string | null;
+  hostLabel?: string | null;
   branch: string | null;
   labels: readonly string[];
   theme: Theme;
@@ -1450,20 +1463,27 @@ export function MetaLine({
       </Text>
     </View>
   );
-  const projectItem = project && identity(project, "Folder");
+  const projectItem = project ? identity(project, "Folder") : null;
+  const hostItem = hostLabel ? <HostTag label={hostLabel} theme={theme} /> : null;
+  const originItem = projectItem && hostItem ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
+      {projectItem}
+      {hostItem}
+    </View>
+  ) : projectItem ?? hostItem;
   const branchItem = branch && identity(branch, "GitBranch");
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: pr ? 8 : 4, minWidth: 0, overflow: "hidden" }}>
       {pr ? (
         <>
           {branchItem}
-          {projectItem}
+          {originItem}
           <PullRequestDetails pr={pr} theme={theme} />
         </>
       ) : (
         <>
-          {projectItem}
-          {project && (branch || labels.length) ? <Text style={styles.detail}>·</Text> : null}
+          {originItem}
+          {(project || hostLabel) && (branch || labels.length) ? <Text style={styles.detail}>·</Text> : null}
           {branchItem}
           {branch && labels.length ? <Text style={styles.detail}>·</Text> : null}
         </>

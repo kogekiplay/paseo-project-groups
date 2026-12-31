@@ -652,3 +652,363 @@ test("when showPinned is false, pinned workspaces render under their project wit
   const folderIcons = row.findAll((node) => node.type === "Icon" && node.props.name === "Folder");
   assert.equal(folderIcons.length, 0);
 });
+
+// --- Multi-host HostTag on Pinned rows (#222) ---
+
+function buildMultiHostFixture() {
+  const hosts = [
+    { serverId: "host-mac", label: "MacBook Pro", status: "online" },
+    { serverId: "host-pc", label: "9800x3d", status: "online" },
+  ];
+  const projectRef = (hostId, id) => ({ kind: "project", hostId, id, key: JSON.stringify([hostId, id]) });
+  const pDownloads = projectRef("host-mac", "prj-downloads");
+  const pBlender = projectRef("host-pc", "prj-blender");
+  const pUngroupedMac = projectRef("host-mac", "prj-notes");
+
+  const wPinnedDownloads = ref("workspace", "host-mac", "w-pinned-downloads");
+  const wPinnedBlender = ref("workspace", "host-pc", "w-pinned-blender");
+  const wPinnedNoProject = ref("workspace", "host-pc", "w-pinned-no-project");
+  const wRegularDownloads = ref("workspace", "host-mac", "w-regular-downloads");
+  const wRegularBlender = ref("workspace", "host-pc", "w-regular-blender");
+  const wUngroupedMac = ref("workspace", "host-mac", "w-ungrouped-mac");
+
+  const aPinnedBlender = ref("agent", "host-pc", "a-pinned-blender");
+  const aRegularBlender = ref("agent", "host-pc", "a-regular-blender");
+  const aPinnedDownloads = ref("agent", "host-mac", "a-pinned-downloads");
+
+  const projects = [
+    { ref: pDownloads, hostId: "host-mac", displayName: "Downloads", rootPath: "/Users/me/Downloads", iconRevision: null },
+    { ref: pBlender, hostId: "host-pc", displayName: "blender", rootPath: "/work/blender", iconRevision: null },
+    { ref: pUngroupedMac, hostId: "host-mac", displayName: "Notes", rootPath: "/Users/me/Notes", iconRevision: null },
+  ];
+
+  const makeWs = (wsRef, hostId, project, projectDisplayName, title, extra = {}) => ({
+    ref: wsRef,
+    hostId,
+    project,
+    projectDisplayName,
+    pinnedAt: null,
+    labels: [],
+    background: false,
+    branch: null,
+    createdAt: "2026-01-01T10:00:00Z",
+    lastPromptAt: null,
+    parentAgent: null,
+    indicator: "done",
+    indicatorLabel: null,
+    id: wsRef.id,
+    projectId: project?.id ?? null,
+    name: title,
+    title,
+    status: "done",
+    statusEnteredAt: null,
+    archivingAt: null,
+    diffStat: null,
+    ...extra,
+  });
+
+  const workspaces = [
+    makeWs(wPinnedBlender, "host-pc", pBlender, "blender", "Render pass", {
+      pinnedAt: "2026-01-01T10:00:00Z",
+      branch: "feat/cycles",
+      labels: ["gpu"],
+    }),
+    makeWs(wPinnedDownloads, "host-mac", pDownloads, "Downloads", "Sort invoices", {
+      pinnedAt: "2026-01-02T10:00:00Z",
+      branch: "chore/invoices",
+      labels: ["admin"],
+    }),
+    makeWs(wPinnedNoProject, "host-pc", null, null, "Scratchpad", {
+      pinnedAt: "2026-01-03T10:00:00Z",
+      branch: "tmp/scratch",
+      labels: ["misc"],
+    }),
+    makeWs(wRegularBlender, "host-pc", pBlender, "blender", "Shader cleanup", {
+      branch: "fix/shader",
+      labels: ["fx"],
+      parentAgent: aPinnedBlender,
+    }),
+    makeWs(wRegularDownloads, "host-mac", pDownloads, "Downloads", "Archive receipts", {
+      branch: "chore/receipts",
+      labels: ["ops"],
+    }),
+    makeWs(wUngroupedMac, "host-mac", pUngroupedMac, "Notes", "Daily log", {
+      branch: "docs/daily",
+      labels: ["notes"],
+    }),
+  ];
+
+  const agents = [
+    {
+      ref: aPinnedBlender,
+      hostId: "host-pc",
+      workspace: wPinnedBlender,
+      parentAgent: null,
+      id: "a-pinned-blender",
+      workspaceId: "w-pinned-blender",
+      status: "idle",
+      background: false,
+      createdAt: "2026-01-01T10:00:00Z",
+      title: "Render pass",
+      requiresAttention: false,
+    },
+    {
+      ref: aRegularBlender,
+      hostId: "host-pc",
+      workspace: wRegularBlender,
+      parentAgent: aPinnedBlender,
+      id: "a-regular-blender",
+      workspaceId: "w-regular-blender",
+      status: "idle",
+      background: false,
+      createdAt: "2026-01-02T10:00:00Z",
+      title: "Shader cleanup",
+      requiresAttention: false,
+    },
+    {
+      ref: aPinnedDownloads,
+      hostId: "host-mac",
+      workspace: wPinnedDownloads,
+      parentAgent: null,
+      id: "a-pinned-downloads",
+      workspaceId: "w-pinned-downloads",
+      status: "idle",
+      background: false,
+      createdAt: "2026-01-03T10:00:00Z",
+      title: "Sort invoices",
+      requiresAttention: false,
+    },
+  ];
+
+  const groups = [{ id: "g1", name: "Work", projects: [pDownloads.key, pBlender.key] }];
+  return { hosts, projects, workspaces, agents, groups };
+}
+
+function metaItems(metaNode, load) {
+  const { HostTag, PullRequestDetails } = load("client/rows.tsx");
+  const container = metaNode.findByType("View");
+  const parseChild = (child) => {
+    if (!child || typeof child === "string") return [];
+    if (child.type === HostTag) {
+      assert.equal(textOf(child), child.props.label);
+      return [{ kind: "host", text: child.props.label }];
+    }
+    if (child.type === PullRequestDetails) {
+      return [{ kind: "pr", number: child.props.pr.number, text: textOf(child) }];
+    }
+    if (child.type === "Text") {
+      return [{ kind: "text", value: textOf(child) }];
+    }
+    if (child.type === "View") {
+      const hasHost = child.children.some((nested) => nested && typeof nested !== "string" && nested.type === HostTag);
+      if (hasHost) {
+        return [{ kind: "origin", items: child.children.flatMap(parseChild) }];
+      }
+      const icons = child.findAllByType("Icon");
+      return [{ kind: "item", icon: icons[0]?.props.name ?? null, text: textOf(child) }];
+    }
+    const texts = child.findAllByType("Text").map((node) => textOf(node));
+    return texts.map((text) => ({ kind: "label", text }));
+  };
+  return container.children.flatMap(parseChild);
+}
+
+function mountMultiHost(t, { appearance = {}, mode = "project", queryCache } = {}) {
+  const data = buildMultiHostFixture();
+  const harness = makeHarness({
+    locale: "en",
+    mode,
+    projects: data.projects,
+    workspaces: data.workspaces,
+    agents: data.agents,
+    groups: data.groups,
+    appearance,
+    queryCache,
+    client: { useHosts: () => data.hosts },
+  });
+  const renderer = harness.mount();
+  t.after(() => harness.unmount());
+  return { data, harness, renderer };
+}
+
+test("multi-host Pinned rows show HostTag beside project name (and standalone when projectless) across By project/By status and showRelations", (t) => {
+  for (const mode of ["project", "status"]) {
+    for (const showRelations of [false, true]) {
+      const { harness, renderer } = mountMultiHost(t, {
+        mode,
+        appearance: {
+          showHostTags: true,
+          showRelations,
+          showBranch: false,
+          showLabels: false,
+        },
+      });
+      const { HostTag } = harness.load("client/rows.tsx");
+
+      // Related pinned row on 9800x3d (goes through RelatedWorkspaceRow when showRelations is true).
+      const blenderMeta = metaLineOf(findRow(renderer, "Render pass"), harness.load);
+      assert.ok(blenderMeta, `${mode} showRelations=${showRelations}: pinned blender renders MetaLine`);
+      assert.deepEqual(metaItems(blenderMeta, harness.load), [
+        {
+          kind: "origin",
+          items: [
+            { kind: "item", icon: "Folder", text: "blender" },
+            { kind: "host", text: "9800x3d" },
+          ],
+        },
+      ]);
+
+      // Unrelated pinned row on MacBook Pro.
+      const downloadsMeta = metaLineOf(findRow(renderer, "Sort invoices"), harness.load);
+      assert.ok(downloadsMeta, `${mode} showRelations=${showRelations}: pinned Downloads renders MetaLine`);
+      assert.deepEqual(metaItems(downloadsMeta, harness.load), [
+        {
+          kind: "origin",
+          items: [
+            { kind: "item", icon: "Folder", text: "Downloads" },
+            { kind: "host", text: "MacBook Pro" },
+          ],
+        },
+      ]);
+
+      // Projectless pinned row on 9800x3d renders standalone HostTag in MetaLine.
+      const scratchMeta = metaLineOf(findRow(renderer, "Scratchpad"), harness.load);
+      assert.ok(scratchMeta, `${mode} showRelations=${showRelations}: projectless pinned row renders MetaLine`);
+      assert.deepEqual(metaItems(scratchMeta, harness.load), [{ kind: "host", text: "9800x3d" }]);
+
+      // Regular project-child workspace rows must NOT render a duplicate HostTag.
+      for (const title of ["Shader cleanup", "Archive receipts", "Daily log"]) {
+        const row = findRow(renderer, title);
+        assert.equal(
+          row.findAllByType(HostTag).length,
+          0,
+          `${mode} showRelations=${showRelations}: project child "${title}" has no duplicate HostTag`,
+        );
+      }
+
+      // Parent project rows still show their own HostTag (grouped in By project; all in By status).
+      const blenderProject = renderer.root.findByProps({ accessibilityLabel: "Collapse blender", accessibilityRole: "button" });
+      assert.deepEqual(
+        blenderProject.findAllByType(HostTag).map((node) => node.props.label),
+        ["9800x3d"],
+      );
+      const downloadsProject = renderer.root.findByProps({ accessibilityLabel: "Collapse Downloads", accessibilityRole: "button" });
+      assert.deepEqual(
+        downloadsProject.findAllByType(HostTag).map((node) => node.props.label),
+        ["MacBook Pro"],
+      );
+    }
+  }
+});
+
+test("multi-host Pinned rows pair project + HostTag cleanly alongside branch, labels, and PR with no stray separator", (t) => {
+  // 1) Branch + labels (no PR)
+  const { harness, renderer } = mountMultiHost(t, {
+    appearance: {
+      showHostTags: true,
+      showRelations: true,
+      showBranch: true,
+      showLabels: true,
+    },
+  });
+  const blenderMeta = metaLineOf(findRow(renderer, "Render pass"), harness.load);
+  assert.ok(blenderMeta);
+  assert.deepEqual(metaItems(blenderMeta, harness.load), [
+    {
+      kind: "origin",
+      items: [
+        { kind: "item", icon: "Folder", text: "blender" },
+        { kind: "host", text: "9800x3d" },
+      ],
+    },
+    { kind: "text", value: "·" },
+    { kind: "item", icon: "GitBranch", text: "feat/cycles" },
+    { kind: "text", value: "·" },
+    { kind: "label", text: "gpu" },
+  ]);
+
+  // Projectless pinned row with branch + labels renders HostTag · branch · label.
+  const scratchMeta = metaLineOf(findRow(renderer, "Scratchpad"), harness.load);
+  assert.ok(scratchMeta);
+  assert.deepEqual(metaItems(scratchMeta, harness.load), [
+    { kind: "host", text: "9800x3d" },
+    { kind: "text", value: "·" },
+    { kind: "item", icon: "GitBranch", text: "tmp/scratch" },
+    { kind: "text", value: "·" },
+    { kind: "label", text: "misc" },
+  ]);
+
+  // 2) With PR enabled: branch, [Folder + project + HostTag], PullRequestDetails, labels.
+  const withPr = mountMultiHost(t, {
+    appearance: {
+      showHostTags: true,
+      showBranch: true,
+      showLabels: true,
+      showPullRequests: true,
+    },
+    queryCache: ({ queryKey }) => {
+      if (queryKey[1] !== "pull-requests") return { data: undefined };
+      if (queryKey[2] !== "host-pc") return { data: {} };
+      return {
+        data: {
+          [JSON.stringify(["host-pc", "w-pinned-blender", "feat/cycles"])]: {
+            number: 88,
+            state: "open",
+            url: "https://github.com/org/blender/pull/88",
+          },
+        },
+      };
+    },
+  });
+  const prMeta = metaLineOf(findRow(withPr.renderer, "Render pass"), withPr.harness.load);
+  assert.ok(prMeta);
+  assert.deepEqual(metaItems(prMeta, withPr.harness.load), [
+    { kind: "item", icon: "GitBranch", text: "feat/cycles" },
+    {
+      kind: "origin",
+      items: [
+        { kind: "item", icon: "Folder", text: "blender" },
+        { kind: "host", text: "9800x3d" },
+      ],
+    },
+    { kind: "pr", number: 88, text: "88" },
+    { kind: "label", text: "gpu" },
+  ]);
+});
+
+test("multi-host Pinned rows hide HostTag when showHostTags is false while keeping project name", (t) => {
+  for (const mode of ["project", "status"]) {
+    const { harness, renderer } = mountMultiHost(t, {
+      mode,
+      appearance: {
+        showHostTags: false,
+        showRelations: true,
+        showBranch: false,
+        showLabels: false,
+      },
+    });
+    const { HostTag } = harness.load("client/rows.tsx");
+    assert.equal(renderer.root.findAllByType(HostTag).length, 0, `${mode}: showHostTags=false hides all HostTags`);
+
+    const blenderMeta = metaLineOf(findRow(renderer, "Render pass"), harness.load);
+    assert.ok(blenderMeta);
+    assert.deepEqual(metaTokens(blenderMeta), [{ kind: "item", icon: "Folder", text: "blender" }]);
+
+    // Projectless pinned row drops MetaLine when host tag, branch, labels and PR are all absent.
+    assert.equal(metaLineOf(findRow(renderer, "Scratchpad"), harness.load), null);
+  }
+});
+
+test("single-host Pinned rows do not render HostTag even when showHostTags is true", (t) => {
+  const { harness, renderer } = mountSidebar(t, {
+    showHostTags: true,
+    showRelations: true,
+    showBranch: false,
+    showLabels: false,
+  });
+  const { HostTag } = harness.load("client/rows.tsx");
+  assert.equal(renderer.root.findAllByType(HostTag).length, 0);
+  const meta = metaLineOf(findRow(renderer, "Pinned Plain"), harness.load);
+  assert.ok(meta);
+  assert.deepEqual(metaTokens(meta), [{ kind: "item", icon: "Folder", text: "Alpha Core" }]);
+});
